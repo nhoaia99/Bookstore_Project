@@ -46,4 +46,9 @@ public interface BookService {
      * Cập nhật nhanh số lượng tồn kho của sách.
      */
     BookDetailResponse updateBookStock(Long id, Integer addedQuantity, Integer stockQuantity);
+
+    /**
+     * Thay đổi trạng thái hiển thị của sách (published, hidden, draft).
+     */
+    BookDetailResponse updateBookStatus(Long id, String status);
 }

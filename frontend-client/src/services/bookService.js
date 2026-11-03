@@ -138,6 +138,9 @@ const buildQueryParams = (params = {}) => {
   return query;
 };
 
+// Cache các promise đang bay để chống request trùng lặp (ví dụ do React StrictMode remount)
+const inFlightBookBySlug = new Map();
+
 export const bookService = {
   /**
    * GET /api/books - Lọc & phân trang sách từ MySQL.
@@ -156,11 +159,22 @@ export const bookService = {
    * GET /api/books/{slug} - Chi tiết sách (kèm ảnh, tác giả, NXB, đánh giá trung bình, preview).
    */
   getBookBySlug: async (slug) => {
-    const [res, categoryIndex] = await Promise.all([
-      apiClient.get(`/books/${slug}`),
-      categoryService.getCategoryIndex(),
-    ]);
-    return normalizeBook(res.data, categoryIndex);
+    if (inFlightBookBySlug.has(slug)) {
+      return inFlightBookBySlug.get(slug);
+    }
+    const promise = (async () => {
+      try {
+        const [res, categoryIndex] = await Promise.all([
+          apiClient.get(`/books/${slug}`),
+          categoryService.getCategoryIndex(),
+        ]);
+        return normalizeBook(res.data, categoryIndex);
+      } finally {
+        setTimeout(() => inFlightBookBySlug.delete(slug), 1000);
+      }
+    })();
+    inFlightBookBySlug.set(slug, promise);
+    return promise;
   },
 
   /**

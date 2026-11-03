@@ -289,18 +289,7 @@ export default function BookListPage() {
     if (!targetBook) return;
     const newStatus = targetBook.status === 'published' ? 'hidden' : 'published';
     try {
-      await adminService.updateBook(bookId, {
-        title: targetBook.title,
-        sku: targetBook.sku,
-        isbn: targetBook.isbn,
-        publisherId: targetBook.publisherId,
-        originalPrice: targetBook.originalPrice,
-        salePrice: targetBook.salePrice,
-        stockQuantity: targetBook.stockQuantity,
-        status: newStatus,
-        categoryIds: targetBook.categoryIds,
-        authorIds: targetBook.authorIds,
-      });
+      await adminService.updateBookStatus(bookId, newStatus);
       showToast(`Đã chuyển trạng thái sách [${targetBook.sku}] sang: ${newStatus === 'published' ? 'Đang bán' : 'Đã ẩn'}`);
       await fetchBooks();
     } catch (err) {

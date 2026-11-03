@@ -54,9 +54,10 @@ public class BookServiceImpl implements BookService {
             query.distinct(true);
             List<Predicate> predicates = new ArrayList<>();
 
-            // Trạng thái sách: Mặc định là PUBLISHED nếu không chỉ định rõ
-            BookStatus targetStatus = filterRequest.getStatus() != null ? filterRequest.getStatus() : BookStatus.published;
-            predicates.add(cb.equal(root.get("status"), targetStatus));
+            // Trạng thái sách: Chỉ lọc theo trạng thái nếu có chỉ định rõ
+            if (filterRequest.getStatus() != null) {
+                predicates.add(cb.equal(root.get("status"), filterRequest.getStatus()));
+            }
 
             // Lọc theo Danh mục (Bao gồm cả danh mục con)
             Set<Long> targetCategoryIds = Collections.emptySet();
@@ -323,6 +324,26 @@ public class BookServiceImpl implements BookService {
             book.setStockQuantity(Math.max(0, current + addedQuantity));
         }
         Book saved = bookRepository.save(book);
+        return mapToDetailResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public BookDetailResponse updateBookStatus(Long id, String statusStr) {
+        Book book = bookRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sách với ID: " + id));
+
+        BookStatus status = BookStatus.published;
+        if (statusStr != null) {
+            try {
+                status = BookStatus.valueOf(statusStr.toLowerCase());
+            } catch (Exception e) {
+                status = "hidden".equalsIgnoreCase(statusStr) ? BookStatus.hidden : BookStatus.published;
+            }
+        }
+        book.setStatus(status);
+        Book saved = bookRepository.save(book);
+        log.info("Đã cập nhật trạng thái sách ID [{}] sang [{}]", id, status);
         return mapToDetailResponse(saved);
     }
 
