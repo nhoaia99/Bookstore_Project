@@ -6,6 +6,7 @@ import be.web_ban_sach.dto.response.BookDetailResponse;
 import be.web_ban_sach.dto.response.BookSummaryResponse;
 import be.web_ban_sach.dto.response.PageResponse;
 import be.web_ban_sach.entity.enums.ActivityRole;
+import be.web_ban_sach.entity.enums.BookStatus;
 import be.web_ban_sach.security.CustomUserDetails;
 import be.web_ban_sach.security.SecurityGatekeeperFilter;
 import be.web_ban_sach.service.BookService;
@@ -41,6 +42,10 @@ public class BookController {
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<BookSummaryResponse>>> getBooks(
             @ModelAttribute BookFilterRequest filterRequest) {
+        // Khách hàng ngoài website chỉ được xem sách đang mở bán (published)
+        if (filterRequest.getStatus() == null) {
+            filterRequest.setStatus(BookStatus.published);
+        }
         PageResponse<BookSummaryResponse> response = bookService.getBooks(filterRequest);
         return ResponseEntity.ok(ApiResponse.success("Lọc danh sách sách thành công!", response));
     }

@@ -142,4 +142,33 @@ public class AdminBookController {
         );
         return ResponseEntity.ok(ApiResponse.success("Cập nhật tồn kho sách thành công!", response));
     }
+
+    /**
+     * API Thay đổi nhanh trạng thái hiển thị của sách (published, hidden, draft).
+     * PATCH /api/admin/books/{id}/status
+     */
+    @PatchMapping("/{id}/status")
+    public ResponseEntity<ApiResponse<BookDetailResponse>> updateBookStatus(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @PathVariable Long id,
+            @RequestBody java.util.Map<String, String> body) {
+        String statusStr = body.get("status");
+        BookDetailResponse response = bookService.updateBookStatus(id, statusStr);
+        ActivityRole role = (currentUser != null && currentUser.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")))
+                ? ActivityRole.admin : ActivityRole.staff;
+        Long userId = currentUser != null ? currentUser.getId() : null;
+
+        String actionType = "hidden".equalsIgnoreCase(statusStr) ? "HIDE_BOOK" : "RESTORE_BOOK";
+        String actionDesc = "hidden".equalsIgnoreCase(statusStr) ? "Ẩn sách khỏi website" : "Hiển thị lại sách lên website";
+
+        userTrackingService.logActivityAsync(
+                userId, null, "127.0.0.1", "Admin Panel", role,
+                actionType, id,
+                java.util.Map.of("title", response.getTitle() != null ? response.getTitle() : "",
+                                 "sku", response.getSku() != null ? response.getSku() : "",
+                                 "status", response.getStatus() != null ? response.getStatus() : statusStr,
+                                 "action", actionDesc)
+        );
+        return ResponseEntity.ok(ApiResponse.success(actionDesc + " thành công!", response));
+    }
 }

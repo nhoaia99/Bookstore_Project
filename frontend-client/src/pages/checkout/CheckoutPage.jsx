@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   MapPin,
@@ -57,6 +57,25 @@ export default function CheckoutPage() {
       navigate('/login');
     }
   }, [isAuthenticated, navigate, openAuthModal]);
+
+  // Ghi nhận hành vi bắt đầu quá trình đặt hàng (CHECKOUT_START)
+  const hasTrackedCheckoutRef = useRef(false);
+  useEffect(() => {
+    if (isAuthenticated && cartItems && cartItems.length > 0 && !hasTrackedCheckoutRef.current) {
+      hasTrackedCheckoutRef.current = true;
+      trackUserAction('CHECKOUT_START', null, {
+        itemCount: cartItems.length,
+        totalAmount: grandTotal,
+        action: 'Bắt đầu quá trình đặt hàng và thanh toán',
+        items: cartItems.map((item) => ({
+          bookId: item.bookId || item.id,
+          title: item.title,
+          quantity: item.quantity,
+          salePrice: item.salePrice,
+        })),
+      });
+    }
+  }, [isAuthenticated, cartItems, grandTotal]);
 
   useEffect(() => {
     const fetchAddresses = async () => {
@@ -181,22 +200,6 @@ export default function CheckoutPage() {
         totalAmount: finalPaymentTotal,
         items: cartItems,
       });
-
-      // Ghi nhận hành vi Đặt mua hàng (+10 điểm Implicit Feedback cho từng sách đã mua)
-      try {
-        cartItems.forEach((item) => {
-          trackUserAction('PURCHASE_SUCCESS', item.bookId || item.id, {
-            orderCode: generatedOrderCode,
-            bookId: item.bookId || item.id,
-            title: item.title,
-            quantity: item.quantity,
-            price: item.salePrice,
-            paymentMethod: formData.paymentMethod,
-          });
-        });
-      } catch (trackErr) {
-        console.debug('Lỗi tracking mua hàng:', trackErr);
-      }
 
       if (formData.paymentMethod === 'vnpay' && paymentUrl) {
         window.location.href = paymentUrl;

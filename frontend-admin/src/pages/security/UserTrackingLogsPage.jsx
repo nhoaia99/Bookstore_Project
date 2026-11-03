@@ -360,8 +360,13 @@ export default function UserTrackingLogsPage() {
         return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-green-100 text-green-800 border border-green-200">➕ THÊM SÁCH MỚI</span>;
       case 'UPDATE_BOOK':
         return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-200">✏️ SỬA THÔNG TIN SÁCH</span>;
+      case 'HIDE_BOOK':
+        return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-200">🙈 ẨN SÁCH KHỎI WEB</span>;
+      case 'RESTORE_BOOK':
+      case 'SHOW_BOOK':
+        return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">👁️ HIỂN THỊ LẠI SÁCH</span>;
       case 'DELETE_BOOK':
-        return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-200">🗑️ XÓA/ẨN SÁCH</span>;
+        return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-200">🗑️ XÓA / ẨN SÁCH</span>;
       case 'CREATE_SUPPLIER':
         return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 border border-blue-200">🏢 THÊM NHÀ CUNG CẤP</span>;
       case 'UNBAN_IP':
@@ -380,8 +385,10 @@ export default function UserTrackingLogsPage() {
       case 'PURCHASE':
       case 'PURCHASE_SUCCESS':
         return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">MUA HÀNG (+10)</span>;
+      case 'ORDER_CREATED':
+        return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-800">TẠO ĐƠN HÀNG</span>;
       case 'CHECKOUT_START':
-        return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-800">CHECKOUT START</span>;
+        return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-800">BẮT ĐẦU ĐẶT HÀNG</span>;
       case 'ADD_TO_CART':
         return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-sky-100 text-sky-800">THÊM GIỎ (+5)</span>;
       case 'REMOVE_FROM_CART':
@@ -419,6 +426,48 @@ export default function UserTrackingLogsPage() {
       default:
         return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-700">{action}</span>;
     }
+  };
+
+  const renderTargetBadge = (action, targetId) => {
+    if (!targetId) return <span className="text-slate-400 text-[11px]">—</span>;
+    const a = (action || '').toUpperCase();
+    if (a.includes('BOOK') || a.includes('PURCHASE_SUCCESS') || a.includes('WISHLIST') || a.includes('CART') || a.includes('PREVIEW_SAMPLE') || a.includes('REVIEW')) {
+      return (
+        <span title="Mã sách tác động" className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 inline-flex items-center gap-1">
+          <span className="text-[10px] text-indigo-400 font-semibold">Sách</span>
+          <span>#{targetId}</span>
+        </span>
+      );
+    }
+    if (a.includes('CATEGORY')) {
+      return (
+        <span title="Mã danh mục tác động" className="font-mono text-xs font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-100 inline-flex items-center gap-1">
+          <span className="text-[10px] text-teal-400 font-semibold">DM</span>
+          <span>#{targetId}</span>
+        </span>
+      );
+    }
+    if (a.includes('ORDER')) {
+      return (
+        <span title="Mã đơn hàng tác động" className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 inline-flex items-center gap-1">
+          <span className="text-[10px] text-emerald-400 font-semibold">Đơn</span>
+          <span>#{targetId}</span>
+        </span>
+      );
+    }
+    if (a.includes('USER') || a.includes('PROFILE') || a.includes('PASSWORD') || a.includes('LOGIN') || a.includes('LOGOUT')) {
+      return (
+        <span title="Mã tài khoản tác động" className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 inline-flex items-center gap-1">
+          <span className="text-[10px] text-blue-400 font-semibold">User</span>
+          <span>#{targetId}</span>
+        </span>
+      );
+    }
+    return (
+      <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
+        #{targetId}
+      </span>
+    );
   };
 
   // Thống kê nhanh theo vai trò
@@ -603,6 +652,8 @@ export default function UserTrackingLogsPage() {
               <option value="UPDATE_BOOK_STOCK">Cập nhật tồn kho (UPDATE_BOOK_STOCK)</option>
               <option value="CREATE_BOOK">Thêm sách mới (CREATE_BOOK)</option>
               <option value="UPDATE_BOOK">Sửa sách (UPDATE_BOOK)</option>
+              <option value="HIDE_BOOK">Ẩn sách khỏi website (HIDE_BOOK)</option>
+              <option value="RESTORE_BOOK">Hiển thị lại sách (RESTORE_BOOK)</option>
               <option value="DELETE_BOOK">Xóa / Ẩn sách (DELETE_BOOK)</option>
               <option value="CREATE_SUPPLIER">Thêm nhà cung cấp (CREATE_SUPPLIER)</option>
               <option value="UNBAN_IP">Mở khóa IP (UNBAN_IP)</option>
@@ -613,6 +664,8 @@ export default function UserTrackingLogsPage() {
             </optgroup>
             <optgroup label="Hành vi Khách hàng &amp; Vãng lai">
               <option value="PURCHASE_SUCCESS">Đặt mua thành công (+10đ)</option>
+              <option value="ORDER_CREATED">Tạo đơn hàng thành công (ORDER_CREATED)</option>
+              <option value="CHECKOUT_START">Bắt đầu đặt hàng (CHECKOUT_START)</option>
               <option value="ADD_TO_CART">Thêm vào giỏ (+5đ)</option>
               <option value="REMOVE_FROM_CART">Xóa khỏi giỏ (REMOVE_FROM_CART)</option>
               <option value="CLEAR_CART">Làm trống giỏ (CLEAR_CART)</option>
@@ -723,13 +776,7 @@ export default function UserTrackingLogsPage() {
 
                     {/* Cột Mục Tiêu Tác Động */}
                     <td className="py-3.5 px-4">
-                      {logItem.targetId ? (
-                        <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
-                          #{logItem.targetId}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 text-[11px]">—</span>
-                      )}
+                      {renderTargetBadge(logItem.actionType, logItem.targetId)}
                     </td>
 
                     {/* Cột IP & Session */}

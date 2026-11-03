@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Service xử lý ghi nhận nhật ký hành vi người dùng (User Tracking) bất đồng bộ (Non-blocking)
@@ -26,6 +27,16 @@ public class UserTrackingService {
 
     private final UserActivityLogRepository userActivityLogRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    // Cache chống trùng lặp log (Deduplication Cache) cho các hành vi xem/tìm kiếm liên tiếp trong 5 giây
+    private final Map<String, Long> deduplicationCache = new ConcurrentHashMap<>();
+
+    private boolean isDeduplicableAction(String action) {
+        if (action == null) return false;
+        String a = action.toUpperCase();
+        return "VIEW_BOOK".equals(a) || "VIEW_CATEGORY".equals(a) || "SEARCH".equals(a)
+                || "CHECKOUT_START".equals(a) || "PAGE_VIEW".equals(a);
+    }
 
     /**
      * Ghi log hành động bất đồng bộ (@Async) không làm nghẽn luồng xử lý chính.
@@ -41,6 +52,21 @@ public class UserTrackingService {
             Long targetId,
             Map<String, Object> metadata
     ) {
+        if (actionType != null && isDeduplicableAction(actionType)) {
+            String actorKey = userId != null ? ("u:" + userId) : (sessionId != null ? ("s:" + sessionId) : ("ip:" + (ipAddress != null ? ipAddress : "")));
+            String dedupeKey = actorKey + ":" + actionType.toUpperCase() + ":" + (targetId != null ? targetId : "");
+            long now = System.currentTimeMillis();
+            Long lastLogged = deduplicationCache.put(dedupeKey, now);
+            if (lastLogged != null && (now - lastLogged) < 5000) {
+                // Đã ghi log này trong vòng 5 giây vừa qua -> bỏ qua để chống lặp
+                return;
+            }
+            if (deduplicationCache.size() > 1000) {
+                long expire = now - 60000;
+                deduplicationCache.entrySet().removeIf(e -> e.getValue() < expire);
+            }
+        }
+
         try {
             String metadataJson = null;
             if (metadata != null && !metadata.isEmpty()) {

@@ -52,6 +52,14 @@ export const adminService = {
   },
 
   /**
+   * Thay đổi trạng thái hiển thị của sách (published, hidden, draft)
+   */
+  updateBookStatus: async (id, status) => {
+    const res = await apiClient.patch(`/admin/books/${id}/status`, { status });
+    return res.data?.data || res.data || res;
+  },
+
+  /**
    * Xóa / ẩn sách
    */
   deleteBook: async (id) => {
