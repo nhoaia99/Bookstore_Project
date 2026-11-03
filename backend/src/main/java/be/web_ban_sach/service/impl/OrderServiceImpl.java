@@ -1,0 +1,462 @@
+package be.web_ban_sach.service.impl;
+
+import be.web_ban_sach.dto.request.AdminOrderFilterRequest;
+import be.web_ban_sach.dto.request.CancelOrderRequest;
+import be.web_ban_sach.dto.request.CheckoutItemRequest;
+import be.web_ban_sach.dto.request.CheckoutRequest;
+import be.web_ban_sach.dto.request.UpdateOrderStatusRequest;
+import be.web_ban_sach.dto.response.OrderDetailResponse;
+import be.web_ban_sach.dto.response.OrderSummaryResponse;
+import be.web_ban_sach.dto.response.PageResponse;
+import be.web_ban_sach.dto.response.VnPayResponse;
+import be.web_ban_sach.entity.*;
+import be.web_ban_sach.entity.enums.OrderStatus;
+import be.web_ban_sach.entity.enums.PaymentMethod;
+import be.web_ban_sach.entity.enums.PaymentStatus;
+import be.web_ban_sach.exception.BadRequestException;
+import be.web_ban_sach.exception.ForbiddenException;
+import be.web_ban_sach.exception.ResourceNotFoundException;
+import be.web_ban_sach.repository.*;
+import be.web_ban_sach.service.OrderService;
+import be.web_ban_sach.service.PaymentService;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+/**
+ * Cài đặt nghiệp vụ xử lý đặt hàng, thanh toán trực tuyến, hoàn kho và quản trị vòng đời đơn hàng.
+ */
+@Service
+@RequiredArgsConstructor
+public class OrderServiceImpl implements OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderServiceImpl.class);
+
+    private final OrderRepository orderRepository;
+    private final OrderItemRepository orderItemRepository;
+    private final BookRepository bookRepository;
+    private final UserRepository userRepository;
+    private final CartRepository cartRepository;
+    private final CouponRepository couponRepository;
+    private final PaymentService paymentService;
+
+    @Override
+    @Transactional
+    public OrderDetailResponse checkout(Long userId, CheckoutRequest request, HttpServletRequest httpRequest) {
+        if (userId == null) {
+            throw new be.web_ban_sach.exception.UnauthorizedException("Vui lòng đăng nhập tài khoản trước khi đặt mua hàng!");
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new be.web_ban_sach.exception.UnauthorizedException("Tài khoản không hợp lệ. Vui lòng đăng nhập lại!"));
+
+        // 1. Thu thập danh sách sản phẩm cần đặt hàng
+        List<CheckoutItemRequest> itemsToBuy = new ArrayList<>();
+        if (request.getItems() != null && !request.getItems().isEmpty()) {
+            itemsToBuy.addAll(request.getItems());
+        } else if (user != null) {
+            // Lấy từ giỏ hàng của user
+            Optional<Cart> cartOpt = cartRepository.findByUserId(user.getId());
+            if (cartOpt.isPresent() && cartOpt.get().getItems() != null && !cartOpt.get().getItems().isEmpty()) {
+                for (CartItem ci : cartOpt.get().getItems()) {
+                    itemsToBuy.add(CheckoutItemRequest.builder()
+                            .bookId(ci.getBook().getId())
+                            .quantity(ci.getQuantity())
+                            .build());
+                }
+            }
+        }
+
+        if (itemsToBuy.isEmpty()) {
+            throw new BadRequestException("Không có sản phẩm nào trong đơn hàng. Vui lòng chọn sản phẩm trước khi thanh toán!");
+        }
+
+        // 2. Kiểm tra tồn kho và chuẩn bị danh sách OrderItem
+        BigDecimal subtotal = BigDecimal.ZERO;
+        List<OrderItem> orderItems = new ArrayList<>();
+
+        for (CheckoutItemRequest itemReq : itemsToBuy) {
+            Book book = bookRepository.findById(itemReq.getBookId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sách với ID: " + itemReq.getBookId()));
+
+            if (book.getStockQuantity() < itemReq.getQuantity()) {
+                throw new BadRequestException("Sách '" + book.getTitle() + "' chỉ còn lại " + book.getStockQuantity() + " cuốn trong kho, không đủ số lượng bạn yêu cầu!");
+            }
+
+            // Trừ số lượng tồn kho và tăng số lượng bán
+            book.setStockQuantity(book.getStockQuantity() - itemReq.getQuantity());
+            book.setSoldCount(book.getSoldCount() + itemReq.getQuantity());
+            bookRepository.save(book);
+
+            BigDecimal lineTotal = book.getSalePrice().multiply(BigDecimal.valueOf(itemReq.getQuantity()));
+            subtotal = subtotal.add(lineTotal);
+
+            OrderItem orderItem = OrderItem.builder()
+                    .book(book)
+                    .bookTitle(book.getTitle())
+                    .sku(book.getSku())
+                    .price(book.getSalePrice())
+                    .quantity(itemReq.getQuantity())
+                    .totalPrice(lineTotal)
+                    .build();
+            orderItems.add(orderItem);
+        }
+
+        // 3. Tính phí vận chuyển (Đơn >= 250.000đ được FreeShip đồng bộ với FE, ngược lại tính phí 30.000đ)
+        BigDecimal shippingFee = subtotal.compareTo(BigDecimal.valueOf(250000)) >= 0 ? BigDecimal.ZERO : BigDecimal.valueOf(30000);
+
+        // 4. Kiểm tra và tính toán chính xác mã giảm giá (Coupon) nếu có
+        BigDecimal discountAmount = BigDecimal.ZERO;
+        Coupon appliedCoupon = null;
+        if (StringUtils.hasText(request.getCouponCode())) {
+            Coupon coupon = couponRepository.findByCode(request.getCouponCode().trim().toUpperCase())
+                    .orElseThrow(() -> new BadRequestException("Mã giảm giá '" + request.getCouponCode() + "' không tồn tại!"));
+
+            java.time.LocalDateTime now = java.time.LocalDateTime.now();
+            if (!Boolean.TRUE.equals(coupon.getIsActive())) {
+                throw new BadRequestException("Mã giảm giá '" + coupon.getCode() + "' hiện đang tạm khóa!");
+            }
+            if (coupon.getStartDate() != null && now.isBefore(coupon.getStartDate())) {
+                throw new BadRequestException("Mã giảm giá '" + coupon.getCode() + "' chưa đến thời gian áp dụng!");
+            }
+            if (coupon.getEndDate() != null && now.isAfter(coupon.getEndDate())) {
+                throw new BadRequestException("Mã giảm giá '" + coupon.getCode() + "' đã hết hạn sử dụng!");
+            }
+            if (coupon.getUsageLimit() != null && coupon.getUsedCount() != null && coupon.getUsedCount() >= coupon.getUsageLimit()) {
+                throw new BadRequestException("Mã giảm giá '" + coupon.getCode() + "' đã hết lượt sử dụng!");
+            }
+            if (coupon.getMinOrderValue() != null && subtotal.compareTo(coupon.getMinOrderValue()) < 0) {
+                throw new BadRequestException("Đơn hàng chưa đạt giá trị tối thiểu để áp dụng mã '" + coupon.getCode() + "'!");
+            }
+
+            appliedCoupon = coupon;
+            if (coupon.getDiscountType() == be.web_ban_sach.entity.enums.DiscountType.percentage) {
+                discountAmount = subtotal.multiply(coupon.getDiscountValue())
+                        .divide(BigDecimal.valueOf(100), 0, java.math.RoundingMode.HALF_UP);
+                if (coupon.getMaxDiscountAmount() != null && discountAmount.compareTo(coupon.getMaxDiscountAmount()) > 0) {
+                    discountAmount = coupon.getMaxDiscountAmount();
+                }
+            } else {
+                discountAmount = coupon.getDiscountValue();
+            }
+
+            coupon.setUsedCount((coupon.getUsedCount() != null ? coupon.getUsedCount() : 0) + 1);
+            couponRepository.save(coupon);
+        }
+
+        BigDecimal totalAmount = subtotal.add(shippingFee).subtract(discountAmount);
+        if (totalAmount.compareTo(BigDecimal.ZERO) < 0) {
+            totalAmount = BigDecimal.ZERO;
+        }
+
+        // 5. Sinh mã đơn hàng duy nhất (Ví dụ: ORD-20261028-12345)
+        String datePart = new SimpleDateFormat("yyyyMMdd").format(new Date());
+        String randomPart = String.format("%05d", new Random().nextInt(100000));
+        String orderCode = "ORD-" + datePart + "-" + randomPart;
+
+        // 6. Lưu thực thể Order
+        Order order = Order.builder()
+                .orderCode(orderCode)
+                .user(user)
+                .coupon(appliedCoupon)
+                .recipientName(request.getRecipientName().trim())
+                .recipientPhone(request.getRecipientPhone().trim())
+                .shippingAddress(request.getShippingAddress().trim())
+                .subtotal(subtotal)
+                .shippingFee(shippingFee)
+                .discountAmount(discountAmount)
+                .totalAmount(totalAmount)
+                .paymentMethod(request.getPaymentMethod())
+                .paymentStatus(PaymentStatus.unpaid)
+                .orderStatus(OrderStatus.pending)
+                .customerNotes(request.getCustomerNotes())
+                .build();
+
+        for (OrderItem oi : orderItems) {
+            oi.setOrder(order);
+        }
+        order.setItems(orderItems);
+
+        Order savedOrder = orderRepository.save(order);
+
+        // 7. Xóa sạch giỏ hàng của user sau khi đặt hàng thành công
+        if (user != null) {
+            cartRepository.findByUserId(user.getId()).ifPresent(cart -> {
+                cart.getItems().clear();
+                cartRepository.save(cart);
+            });
+        }
+
+        log.info("Đặt hàng thành công: Mã đơn [{}] - Tổng tiền: {} VNĐ", savedOrder.getOrderCode(), savedOrder.getTotalAmount());
+
+        OrderDetailResponse response = OrderDetailResponse.fromEntity(savedOrder);
+
+        // 8. Nếu phương thức thanh toán là VNPay, sinh URL thanh toán kèm theo phản hồi
+        if (savedOrder.getPaymentMethod() == PaymentMethod.vnpay) {
+            VnPayResponse vnpayResp = paymentService.createVnPayPaymentUrl(savedOrder, httpRequest);
+            response.setPaymentUrl(vnpayResp.getPaymentUrl());
+        }
+
+        return response;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<OrderSummaryResponse> getMyOrders(Long userId, OrderStatus status, int page, int size) {
+        Pageable pageable = PageRequest.of(Math.max(0, page), (size > 0 ? size : 10), Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<Order> orderPage;
+
+        if (status != null) {
+            orderPage = orderRepository.findByUserIdAndOrderStatusOrderByCreatedAtDesc(userId, status, pageable);
+        } else {
+            orderPage = orderRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable);
+        }
+
+        Page<OrderSummaryResponse> summaryPage = orderPage.map(OrderSummaryResponse::fromEntity);
+        return PageResponse.fromPage(summaryPage);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public OrderDetailResponse getOrderDetail(Long userId, Long orderId, boolean isAdminOrStaff) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với ID: " + orderId));
+
+        // Kiểm tra quyền: Người dùng chỉ được xem đơn hàng của chính mình (trừ khi là Admin/Staff)
+        if (!isAdminOrStaff) {
+            if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
+                throw new ForbiddenException("Bạn không có quyền truy cập vào thông tin đơn hàng này!");
+            }
+        }
+
+        return OrderDetailResponse.fromEntity(order);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public OrderDetailResponse getOrderDetailByIdOrCode(Long userId, String idOrCode, boolean isAdminOrStaff) {
+        Order order = resolveOrderByIdOrCode(idOrCode);
+        if (!isAdminOrStaff) {
+            if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
+                throw new ForbiddenException("Bạn không có quyền truy cập vào thông tin đơn hàng này!");
+            }
+        }
+        return OrderDetailResponse.fromEntity(order);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public OrderDetailResponse trackOrder(String orderCode, String phone) {
+        if (!StringUtils.hasText(orderCode)) {
+            throw new BadRequestException("Vui lòng nhập mã đơn hàng cần tra cứu!");
+        }
+        Order order = orderRepository.findByOrderCode(orderCode.trim().toUpperCase())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với mã: " + orderCode));
+        if (StringUtils.hasText(phone) && order.getRecipientPhone() != null) {
+            String normalizedInputPhone = phone.replaceAll("\\s+", "");
+            String normalizedOrderPhone = order.getRecipientPhone().replaceAll("\\s+", "");
+            if (!normalizedOrderPhone.equals(normalizedInputPhone) && !normalizedOrderPhone.endsWith(normalizedInputPhone)) {
+                throw new BadRequestException("Số điện thoại không khớp với mã đơn hàng này!");
+            }
+        }
+        return OrderDetailResponse.fromEntity(order);
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailResponse cancelOrderByIdOrCode(Long userId, String idOrCode, CancelOrderRequest request, boolean isAdminOrStaff) {
+        Order order = resolveOrderByIdOrCode(idOrCode);
+        return cancelOrder(userId, order.getId(), request, isAdminOrStaff);
+    }
+
+    private Order resolveOrderByIdOrCode(String idOrCode) {
+        if (idOrCode != null && idOrCode.matches("^\\d+$")) {
+            Long id = Long.parseLong(idOrCode);
+            return orderRepository.findById(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với ID: " + id));
+        }
+        return orderRepository.findByOrderCode(idOrCode != null ? idOrCode.trim().toUpperCase() : "")
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với mã: " + idOrCode));
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailResponse cancelOrder(Long userId, Long orderId, CancelOrderRequest request, boolean isAdminOrStaff) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với ID: " + orderId));
+
+        // Kiểm tra quyền sở hữu
+        if (!isAdminOrStaff) {
+            if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
+                throw new ForbiddenException("Bạn không có quyền hủy đơn hàng này!");
+            }
+        }
+
+        // Khách hàng chỉ có thể tự hủy đơn khi đơn còn ở trạng thái PENDING
+        if (order.getOrderStatus() != OrderStatus.pending) {
+            throw new BadRequestException("Chỉ có thể hủy đơn hàng khi đơn còn ở trạng thái Chờ xử lý (Pending). Đơn hàng hiện tại đang ở trạng thái: " + order.getOrderStatus());
+        }
+
+        // 1. Đổi trạng thái đơn sang CANCELLED và ghi nhận lý do
+        order.setOrderStatus(OrderStatus.cancelled);
+        if (order.getPaymentStatus() == PaymentStatus.paid) {
+            order.setPaymentStatus(PaymentStatus.refunded);
+        }
+        String reason = (request != null && StringUtils.hasText(request.getReason())) ? request.getReason().trim() : "Khách hàng yêu cầu hủy đơn";
+        order.setCancelledReason(reason);
+
+        // 2. HOÀN TRẢ SỐ LƯỢNG TỒN KHO (stock_quantity) CHO TỪNG CUỐN SÁCH VÀ LƯỢT DÙNG COUPON
+        if (order.getCoupon() != null) {
+            Coupon cp = order.getCoupon();
+            cp.setUsedCount(Math.max(0, (cp.getUsedCount() != null ? cp.getUsedCount() : 1) - 1));
+            couponRepository.save(cp);
+        }
+        if (order.getItems() != null) {
+            for (OrderItem item : order.getItems()) {
+                Book book = item.getBook();
+                if (book != null) {
+                    book.setStockQuantity(book.getStockQuantity() + item.getQuantity());
+                    long newSold = Math.max(0, book.getSoldCount() - item.getQuantity());
+                    book.setSoldCount(newSold);
+                    bookRepository.save(book);
+                    log.info("Hoàn trả tồn kho cho sách [{}]: +{} cuốn (Tồn kho mới: {})", book.getTitle(), item.getQuantity(), book.getStockQuantity());
+                }
+            }
+        }
+
+        Order updatedOrder = orderRepository.save(order);
+        log.info("Hủy đơn hàng thành công: Mã đơn [{}], Lý do: [{}]", updatedOrder.getOrderCode(), reason);
+
+        return OrderDetailResponse.fromEntity(updatedOrder);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public VnPayResponse retryVnPayPayment(Long userId, Long orderId, HttpServletRequest httpRequest) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với ID: " + orderId));
+
+        if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
+            throw new ForbiddenException("Bạn không có quyền thanh toán cho đơn hàng này!");
+        }
+
+        if (order.getPaymentStatus() == PaymentStatus.paid) {
+            throw new BadRequestException("Đơn hàng này đã được thanh toán thành công trước đó!");
+        }
+
+        if (order.getOrderStatus() == OrderStatus.cancelled) {
+            throw new BadRequestException("Đơn hàng này đã bị hủy, không thể tiếp tục thanh toán!");
+        }
+
+        order.setPaymentMethod(PaymentMethod.vnpay);
+        orderRepository.save(order);
+
+        return paymentService.createVnPayPaymentUrl(order, httpRequest);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<OrderSummaryResponse> getAdminOrders(AdminOrderFilterRequest filterRequest) {
+        Specification<Order> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            if (StringUtils.hasText(filterRequest.getOrderCode())) {
+                predicates.add(cb.like(cb.lower(root.get("orderCode")), "%" + filterRequest.getOrderCode().trim().toLowerCase() + "%"));
+            }
+            if (StringUtils.hasText(filterRequest.getCustomerName())) {
+                predicates.add(cb.like(cb.lower(root.get("recipientName")), "%" + filterRequest.getCustomerName().trim().toLowerCase() + "%"));
+            }
+            if (StringUtils.hasText(filterRequest.getCustomerPhone())) {
+                predicates.add(cb.like(root.get("recipientPhone"), "%" + filterRequest.getCustomerPhone().trim() + "%"));
+            }
+            if (filterRequest.getOrderStatus() != null) {
+                predicates.add(cb.equal(root.get("orderStatus"), filterRequest.getOrderStatus()));
+            }
+            if (filterRequest.getPaymentStatus() != null) {
+                predicates.add(cb.equal(root.get("paymentStatus"), filterRequest.getPaymentStatus()));
+            }
+            if (filterRequest.getPaymentMethod() != null) {
+                predicates.add(cb.equal(root.get("paymentMethod"), filterRequest.getPaymentMethod()));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        Pageable pageable = PageRequest.of(
+                Math.max(0, filterRequest.getPage() != null ? filterRequest.getPage() : 0),
+                (filterRequest.getSize() != null && filterRequest.getSize() > 0) ? filterRequest.getSize() : 10,
+                Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+
+        Page<Order> page = orderRepository.findAll(spec, pageable);
+        return PageResponse.fromPage(page.map(OrderSummaryResponse::fromEntity));
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailResponse updateOrderStatus(Long orderId, UpdateOrderStatusRequest request) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với ID: " + orderId));
+
+        OrderStatus currentStatus = order.getOrderStatus();
+        OrderStatus newStatus = request.getOrderStatus();
+
+        if (currentStatus == newStatus) {
+            return OrderDetailResponse.fromEntity(order);
+        }
+
+        if (currentStatus == OrderStatus.completed || currentStatus == OrderStatus.cancelled) {
+            throw new BadRequestException("Đơn hàng đã ở trạng thái kết thúc (" + currentStatus + "), không thể thay đổi trạng thái!");
+        }
+
+        // Nếu chuyển sang CANCELLED: hoàn kho, lượt dùng coupon và ghi nhận hoàn tiền nếu đã từng thanh toán
+        if (newStatus == OrderStatus.cancelled) {
+            if (order.getPaymentStatus() == PaymentStatus.paid) {
+                order.setPaymentStatus(PaymentStatus.refunded);
+            }
+            if (order.getCoupon() != null) {
+                Coupon cp = order.getCoupon();
+                cp.setUsedCount(Math.max(0, (cp.getUsedCount() != null ? cp.getUsedCount() : 1) - 1));
+                couponRepository.save(cp);
+            }
+            if (order.getItems() != null) {
+                for (OrderItem item : order.getItems()) {
+                    Book book = item.getBook();
+                    if (book != null) {
+                        book.setStockQuantity(book.getStockQuantity() + item.getQuantity());
+                        long newSold = Math.max(0, book.getSoldCount() - item.getQuantity());
+                        book.setSoldCount(newSold);
+                        bookRepository.save(book);
+                    }
+                }
+            }
+            order.setCancelledReason(StringUtils.hasText(request.getNote()) ? request.getNote() : "Quản trị viên hủy đơn hàng");
+        }
+
+        // Nếu chuyển sang COMPLETED: nếu giao hàng COD thì tự động cập nhật thanh toán thành PAID
+        if (newStatus == OrderStatus.completed) {
+            if (order.getPaymentMethod() == PaymentMethod.cod && order.getPaymentStatus() == PaymentStatus.unpaid) {
+                order.setPaymentStatus(PaymentStatus.paid);
+            }
+        }
+
+        order.setOrderStatus(newStatus);
+        Order updated = orderRepository.save(order);
+        log.info("Admin cập nhật trạng thái đơn [{}] từ [{}] sang [{}]", order.getOrderCode(), currentStatus, newStatus);
+
+        return OrderDetailResponse.fromEntity(updated);
+    }
+}

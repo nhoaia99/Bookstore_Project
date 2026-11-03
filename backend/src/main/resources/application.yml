@@ -1,0 +1,102 @@
+server:
+  port: 8080
+  # Không gán cứng context-path để hỗ trợ linh hoạt cả các route /api/v1/** và /api/** từ frontend-client và admin
+
+spring:
+  application:
+    name: bookstore-backend-api
+
+  # ====================================================================
+  # 1. KẾT NỐI CƠ SỞ DỮ LIỆU MYSQL (bookstore_db)
+  # ====================================================================
+  datasource:
+    url: jdbc:mariadb://localhost:3306/bookstore_db?useSSL=false&serverTimezone=Asia/Ho_Chi_Minh&characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+    username: root
+    password: ${DB_PASSWORD:123456} # Mặc định 123456 hoặc thay đổi theo biến môi trường
+    driver-class-name: org.mariadb.jdbc.Driver
+    hikari:
+      pool-name: BookstoreHikariPool
+      maximum-pool-size: 15
+      minimum-idle: 5
+      idle-timeout: 300000
+      max-lifetime: 1800000
+      connection-timeout: 20000
+
+  # ====================================================================
+  # 2. CẤU HÌNH HIBERNATE / JPA
+  # ====================================================================
+  jpa:
+    hibernate:
+      ddl-auto: update # Tự động cập nhật đồng bộ các trường Entity với database
+    show-sql: true
+    open-in-view: false
+    database-platform: org.hibernate.dialect.MariaDBDialect
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MariaDBDialect
+        format_sql: true
+        jdbc:
+          batch_size: 30
+        order_inserts: true
+        order_updates: true
+
+  # ====================================================================
+  # 3. CẤU HÌNH UPLOAD FILE MULTIPART (Ảnh bìa, tài liệu đọc thử)
+  # ====================================================================
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 15MB
+      max-request-size: 30MB
+      file-size-threshold: 2KB
+
+# ====================================================================
+# 4. CẤU HÌNH ỨNG DỤNG TÙY BIẾN (JWT, CORS, STORAGE)
+# ====================================================================
+app:
+  # Cấu hình JWT (JSON Web Token)
+  jwt:
+    # Khóa bí mật HMAC SHA-256 (tối thiểu 256 bits)
+    secret: ${JWT_SECRET:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+    expiration-ms: 86400000 # 24 giờ (Access Token)
+    refresh-expiration-ms: 604800000 # 7 ngày (Refresh Token)
+
+  # Cấu hình Cổng thanh toán VNPay (Sandbox)
+  vnpay:
+    tmn-code: ${VNP_TMN_CODE:CGXZLS0Z}
+    hash-secret: ${VNP_HASH_SECRET:XNBCJFAKAZQSGTARRLGCHVZWCIOIGSHN}
+    pay-url: ${VNP_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+    return-url: ${VNP_RETURN_URL:http://localhost:3000/checkout/vnpay-callback}
+    api-url: ${VNP_API_URL:https://sandbox.vnpayment.vn/merchant_webapi/api/transaction}
+
+  # Thư mục lưu trữ file upload trên server
+  upload:
+    dir: uploads/
+    books-dir: uploads/books/
+    avatars-dir: uploads/avatars/
+    previews-dir: uploads/previews/
+
+  # Cấu hình CORS kết nối frontend-client (3000/5173), frontend-admin (3001/5174) và production
+  cors:
+    allowed-origins:
+      - "http://localhost:3000"
+      - "http://localhost:3001"
+      - "http://localhost:5173"
+      - "http://localhost:5174"
+      - "http://127.0.0.1:3000"
+      - "http://127.0.0.1:3001"
+      - "http://127.0.0.1:5173"
+      - "http://127.0.0.1:5174"
+      - ${PRODUCTION_FRONTEND_URL:https://bookstore.vn}
+      - ${PRODUCTION_ADMIN_URL:https://admin.bookstore.vn}
+    allowed-methods:
+      - GET
+      - POST
+      - PUT
+      - PATCH
+      - DELETE
+      - OPTIONS
+    allowed-headers:
+      - "*"
+    allow-credentials: true
+    max-age: 3600
