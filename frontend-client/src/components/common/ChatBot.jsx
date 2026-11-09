@@ -6,6 +6,17 @@ import { sendChatMessage } from '../../services/chatService';
 const formatPrice = (price) =>
     price != null ? Number(price).toLocaleString('vi-VN') + ' đ' : 'Đang cập nhật';
 
+const getErrorText = (error) => {
+    const raw = `${error?.message || ''} ${error?.originalError?.message || ''}`.toLowerCase();
+    if (raw.includes('timeout')) {
+        return 'Trợ lý đang phản hồi chậm hơn bình thường. Bạn vui lòng thử lại sau ít phút nhé!';
+    }
+    if (error?.status === 0 || raw.includes('network') || raw.includes('kết nối')) {
+        return 'Không kết nối được tới máy chủ. Bạn vui lòng kiểm tra mạng và thử lại nhé!';
+    }
+    return 'Xin lỗi, hệ thống đang bận. Bạn vui lòng thử lại sau nhé!';
+};
+
 export default function ChatBot() {
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState([
@@ -28,7 +39,7 @@ export default function ChatBot() {
         setIsLoading(true);
 
         try {
-            const data = await sendChatMessage(currentInput);
+            const data = (await sendChatMessage(currentInput)) || {};
             setMessages((prev) => [
                 ...prev,
                 {
@@ -45,7 +56,7 @@ export default function ChatBot() {
                 {
                     id: Date.now() + 1,
                     sender: 'bot',
-                    text: 'Xin lỗi, hệ thống đang bận. Bạn vui lòng thử lại sau nhé!',
+                    text: getErrorText(error),
                     books: []
                 }
             ]);
