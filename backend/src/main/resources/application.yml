@@ -6,6 +6,9 @@ spring:
   application:
     name: bookstore-backend-api
 
+  config:
+    import: optional:file:./secrets.yml
+
   # ====================================================================
   # 1. KẾT NỐI CƠ SỞ DỮ LIỆU MYSQL (bookstore_db)
   # ====================================================================
@@ -100,3 +103,10 @@ app:
       - "*"
     allow-credentials: true
     max-age: 3600
+
+
+gemini:
+  api:
+    key: ${GEMINI_API_KEY:}
+    embedding-model: gemini-embedding-001
+    chat-model: gemini-3.8-flash

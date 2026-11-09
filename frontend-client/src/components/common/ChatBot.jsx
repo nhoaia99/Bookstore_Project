@@ -1,69 +1,77 @@
 import React, { useState, useRef, useEffect } from 'react';
-// Nếu bạn lưu ảnh trong src/assets/images/, hãy import ảnh vào đây:
+import { Link } from 'react-router-dom';
 import chatbotLogo from '../../assets/images/chatbot1.png';
+import { sendChatMessage } from '../../services/chatService';
+
+const formatPrice = (price) =>
+    price != null ? Number(price).toLocaleString('vi-VN') + ' đ' : 'Đang cập nhật';
 
 export default function ChatBot() {
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState([
-        { id: 1, sender: 'bot', text: 'Xin chào! Tôi là trợ lý AI. Bạn cần tìm cuốn sách nào hôm nay?' }
+        { id: 1, sender: 'bot', text: 'Xin chào! Tôi là trợ lý AI. Bạn cần tìm cuốn sách nào hôm nay?', books: [] }
     ]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const messagesEndRef = useRef(null);
 
-    // Tự động cuộn xuống tin nhắn mới nhất
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages, isLoading]);
 
-    const handleSend = () => {
-        if (!input.trim()) return;
+    const handleSend = async () => {
+        const currentInput = input.trim();
+        if (!currentInput || isLoading) return;
 
-        // 1. Thêm tin nhắn của user
-        const userMsg = { id: Date.now(), sender: 'user', text: input };
-        setMessages((prev) => [...prev, userMsg]);
-        const currentInput = input;
+        setMessages((prev) => [...prev, { id: Date.now(), sender: 'user', text: currentInput }]);
         setInput('');
         setIsLoading(true);
 
-        // 2. Giả lập gọi API Backend kết nối Vector DB / AI
-        setTimeout(() => {
-            const botReply = {
-                id: Date.now() + 1,
-                sender: 'bot',
-                text: `(Demo AI) Bạn vừa hỏi: "${currentInput}". Hệ thống Vector DB sẽ trả về gợi ý sách phù hợp ở đây!`
-            };
-            setMessages((prev) => [...prev, botReply]);
+        try {
+            const data = await sendChatMessage(currentInput);
+            setMessages((prev) => [
+                ...prev,
+                {
+                    id: Date.now() + 1,
+                    sender: 'bot',
+                    text: data.reply || 'Xin lỗi, mình chưa có câu trả lời phù hợp.',
+                    books: data.books || []
+                }
+            ]);
+        } catch (error) {
+            console.error('Lỗi chatbot:', error);
+            setMessages((prev) => [
+                ...prev,
+                {
+                    id: Date.now() + 1,
+                    sender: 'bot',
+                    text: 'Xin lỗi, hệ thống đang bận. Bạn vui lòng thử lại sau nhé!',
+                    books: []
+                }
+            ]);
+        } finally {
             setIsLoading(false);
-        }, 1000);
+        }
     };
 
     return (
         <div className="fixed bottom-20 right-5 z-50">
-            {/* Nút bấm mở khung chat */}
             {!isOpen && (
                 <button
                     onClick={() => setIsOpen(true)}
                     className="w-14 h-14 bg-indigo-600 hover:bg-indigo-700 rounded-full flex items-center justify-center shadow-xl hover:scale-105 transition-all duration-300 cursor-pointer overflow-hidden p-1 border-2 border-white"
                 >
-                    <img
-                        src={chatbotLogo}
-                        alt="Trợ lý AI"
-                        className="w-full h-full rounded-full object-cover bg-white"
-                    />
+                    <img src={chatbotLogo} alt="Trợ lý AI" className="w-full h-full rounded-full object-cover bg-white" />
                 </button>
             )}
 
-            {/* Cửa sổ Chat */}
             {isOpen && (
-                <div className="w-[360px] h-[480px] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300">
-                    {/* Header */}
+                <div className="w-[360px] h-[480px] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
                     <div className="bg-indigo-600 text-white px-4 py-3 flex items-center justify-between shadow-sm">
                         <div className="flex items-center gap-2">
                             <span className="text-lg">🤖</span>
                             <span className="font-semibold text-sm">Trợ Lý Tư Vấn Sách</span>
                         </div>
-                        {/* Nút đóng (thêm cursor-pointer) */}
                         <button
                             onClick={() => setIsOpen(false)}
                             className="text-white/80 hover:text-white font-bold text-lg px-1 rounded transition-colors cursor-pointer"
@@ -72,20 +80,52 @@ export default function ChatBot() {
                         </button>
                     </div>
 
-                    {/* Danh sách tin nhắn */}
                     <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-3 bg-slate-50/50">
                         {messages.map((msg) => (
                             <div
                                 key={msg.id}
-                                className={`max-w-[80%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm ${
-                                    msg.sender === 'user'
-                                        ? 'bg-indigo-600 text-white self-end rounded-br-none'
-                                        : 'bg-white text-slate-700 border border-slate-100 self-start rounded-bl-none'
+                                className={`flex flex-col gap-2 max-w-[85%] ${
+                                    msg.sender === 'user' ? 'self-end' : 'self-start'
                                 }`}
                             >
-                                {msg.text}
+                                <div
+                                    className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm whitespace-pre-line ${
+                                        msg.sender === 'user'
+                                            ? 'bg-indigo-600 text-white rounded-br-none'
+                                            : 'bg-white text-slate-700 border border-slate-100 rounded-bl-none'
+                                    }`}
+                                >
+                                    {msg.text}
+                                </div>
+
+                                {msg.sender === 'bot' && msg.books?.length > 0 && (
+                                    <div className="flex flex-col gap-2">
+                                        {msg.books.map((book) => (
+                                            <Link
+                                                key={book.id}
+                                                to={`/books/${book.slug}`}
+                                                className="flex items-center gap-3 bg-white border border-slate-200 hover:border-indigo-400 rounded-xl p-2 shadow-sm transition-colors"
+                                            >
+                                                {book.imageUrl ? (
+                                                    <img
+                                                        src={book.imageUrl}
+                                                        alt={book.title}
+                                                        className="w-12 h-16 object-cover rounded-md bg-slate-100"
+                                                    />
+                                                ) : (
+                                                    <div className="w-12 h-16 rounded-md bg-slate-100 flex items-center justify-center text-xl">📖</div>
+                                                )}
+                                                <div className="min-w-0">
+                                                    <p className="text-xs font-semibold text-slate-800 line-clamp-2">{book.title}</p>
+                                                    <p className="text-xs text-indigo-600 font-medium mt-1">{formatPrice(book.price)}</p>
+                                                </div>
+                                            </Link>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
                         ))}
+
                         {isLoading && (
                             <div className="bg-white text-slate-400 border border-slate-100 self-start px-4 py-2.5 rounded-2xl text-sm rounded-bl-none italic shadow-sm">
                                 AI đang suy nghĩ...
@@ -94,7 +134,6 @@ export default function ChatBot() {
                         <div ref={messagesEndRef} />
                     </div>
 
-                    {/* Thanh nhập tin nhắn */}
                     <div className="p-3 bg-white border-t border-slate-100 flex items-center gap-2">
                         <input
                             type="text"
@@ -102,12 +141,13 @@ export default function ChatBot() {
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
                             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+                            disabled={isLoading}
                             className="flex-1 bg-slate-100 border border-slate-200 focus:border-indigo-500 focus:bg-white text-sm px-3.5 py-2 rounded-xl outline-none transition-all"
                         />
-                        {/* Nút Gửi (thêm cursor-pointer) */}
                         <button
                             onClick={handleSend}
-                            className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium px-4 py-2 rounded-xl transition-colors shadow-sm cursor-pointer"
+                            disabled={isLoading}
+                            className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-medium px-4 py-2 rounded-xl transition-colors shadow-sm cursor-pointer"
                         >
                             Gửi
                         </button>

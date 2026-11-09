@@ -120,4 +120,7 @@ public class Book {
     @OneToMany(mappedBy = "book", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<Review> reviews = new ArrayList<>();
+
+    @Column(name = "embedding", columnDefinition = "LONGTEXT")
+    private String embedding; // Lưu chuỗi JSON chứa mảng vector (ví dụ: "[0.12, -0.43, 0.55, ...]")
 }
