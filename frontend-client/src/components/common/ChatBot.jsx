@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import chatbotLogo from '../../assets/images/chatbot1.png';
-import { sendChatMessage } from '../../services/chatService';
+import { streamChatMessage } from '../../services/chatService';
 
 const formatPrice = (price) =>
     price != null ? Number(price).toLocaleString('vi-VN') + ' đ' : 'Đang cập nhật';
@@ -11,7 +11,7 @@ const getErrorText = (error) => {
     if (raw.includes('timeout')) {
         return 'Trợ lý đang phản hồi chậm hơn bình thường. Bạn vui lòng thử lại sau ít phút nhé!';
     }
-    if (error?.status === 0 || raw.includes('network') || raw.includes('kết nối')) {
+    if (error?.status === 0 || raw.includes('network') || raw.includes('failed to fetch') || raw.includes('kết nối')) {
         return 'Không kết nối được tới máy chủ. Bạn vui lòng kiểm tra mạng và thử lại nhé!';
     }
     return 'Xin lỗi, hệ thống đang bận. Bạn vui lòng thử lại sau nhé!';
@@ -20,7 +20,7 @@ const getErrorText = (error) => {
 export default function ChatBot() {
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState([
-        { id: 1, sender: 'bot', text: 'Xin chào! Tôi là trợ lý AI. Bạn cần tìm cuốn sách nào hôm nay?', books: [] }
+        { id: 1, sender: 'bot', text: 'Xin chào! Tôi là trợ lý AI của BookStore 🤖\nBạn cứ thoải mái chào hỏi, trò chuyện, hoặc nhờ mình tìm sách nhé!', books: [] }
     ]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
@@ -34,32 +34,51 @@ export default function ChatBot() {
         const currentInput = input.trim();
         if (!currentInput || isLoading) return;
 
+        const botId = Date.now() + 1;
         setMessages((prev) => [...prev, { id: Date.now(), sender: 'user', text: currentInput }]);
         setInput('');
         setIsLoading(true);
 
+        let created = false;
+        const ensureBotMessage = () => {
+            if (created) return;
+            created = true;
+            setIsLoading(false); // tắt "AI đang suy nghĩ" ngay khi có dữ liệu đầu tiên
+            setMessages((prev) => [...prev, { id: botId, sender: 'bot', text: '', books: [] }]);
+        };
+
         try {
-            const data = (await sendChatMessage(currentInput)) || {};
-            setMessages((prev) => [
-                ...prev,
-                {
-                    id: Date.now() + 1,
-                    sender: 'bot',
-                    text: data.reply || 'Xin lỗi, mình chưa có câu trả lời phù hợp.',
-                    books: data.books || []
+            await streamChatMessage(currentInput, {
+                onBooks: (books) => {
+                    ensureBotMessage();
+                    setMessages((prev) => prev.map((m) => (m.id === botId ? { ...m, books } : m)));
+                },
+                onToken: (text) => {
+                    ensureBotMessage();
+                    setMessages((prev) =>
+                        prev.map((m) => (m.id === botId ? { ...m, text: m.text + text } : m))
+                    );
                 }
-            ]);
+            });
+
+            if (!created) {
+                ensureBotMessage();
+                setMessages((prev) =>
+                    prev.map((m) =>
+                        m.id === botId
+                            ? { ...m, text: 'Xin lỗi, mình chưa có câu trả lời phù hợp.' }
+                            : m
+                    )
+                );
+            }
         } catch (error) {
             console.error('Lỗi chatbot:', error);
-            setMessages((prev) => [
-                ...prev,
-                {
-                    id: Date.now() + 1,
-                    sender: 'bot',
-                    text: getErrorText(error),
-                    books: []
-                }
-            ]);
+            ensureBotMessage();
+            setMessages((prev) =>
+                prev.map((m) =>
+                    m.id === botId && !m.text ? { ...m, text: getErrorText(error) } : m
+                )
+            );
         } finally {
             setIsLoading(false);
         }
@@ -99,15 +118,17 @@ export default function ChatBot() {
                                     msg.sender === 'user' ? 'self-end' : 'self-start'
                                 }`}
                             >
-                                <div
-                                    className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm whitespace-pre-line ${
-                                        msg.sender === 'user'
-                                            ? 'bg-indigo-600 text-white rounded-br-none'
-                                            : 'bg-white text-slate-700 border border-slate-100 rounded-bl-none'
-                                    }`}
-                                >
-                                    {msg.text}
-                                </div>
+                                {(msg.text || msg.sender === 'user') && (
+                                    <div
+                                        className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm whitespace-pre-line ${
+                                            msg.sender === 'user'
+                                                ? 'bg-indigo-600 text-white rounded-br-none'
+                                                : 'bg-white text-slate-700 border border-slate-100 rounded-bl-none'
+                                        }`}
+                                    >
+                                        {msg.text}
+                                    </div>
+                                )}
 
                                 {msg.sender === 'bot' && msg.books?.length > 0 && (
                                     <div className="flex flex-col gap-2">

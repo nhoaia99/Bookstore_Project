@@ -123,7 +123,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh-token", "/api/v1/auth/logout",
                                 "/api/auth/register", "/api/auth/login", "/api/auth/refresh-token", "/api/auth/logout",
                                 "/api/v1/tracking/**", "/api/tracking/**",
-                                "/api/chat", "/api/v1/chat"
+                                "/api/chat", "/api/chat/**", "/api/v1/chat", "/api/v1/chat/**"
                         ).permitAll()
 
                         // Đọc thông tin sách, danh mục, tác giả, nhà xuất bản, đánh giá, mã khuyến mãi, tra cứu đơn (Chỉ GET)
