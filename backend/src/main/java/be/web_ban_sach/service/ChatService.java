@@ -48,12 +48,15 @@ public class ChatService {
 
     private static final String SYSTEM_PROMPT =
             "Bạn là trợ lý AI thân thiện của cửa hàng sách BookStore, trò chuyện như một cộng sự thực sự. "
-                    + "Luôn trả lời bằng tiếng Việt, tự nhiên, ngắn gọn (tối đa 3 câu), nhớ ngữ cảnh các câu trước. "
+                    + "Luôn trả lời bằng tiếng Việt, tự nhiên, ngắn gọn (tối đa 3 câu; có thể 4 đến 5 câu khi khách hỏi chi tiết về một cuốn), nhớ ngữ cảnh các câu trước. "
                     + "Bạn chào hỏi và trò chuyện bình thường về mọi chủ đề, không cần nhắc đến sách nếu khách không hỏi. "
                     + "Bạn KHÔNG có dữ liệu thời gian thực (thời tiết, giá vàng, tin tức, tỷ số): nếu được hỏi, hãy nói thật là "
                     + "bạn không xem được thông tin trực tiếp và gợi ý khách tra cứu nguồn phù hợp, tuyệt đối không bịa số liệu. "
+                    + "Bạn KHÔNG thể đặt hàng, giữ hàng hay ghi nhận đơn. Nếu khách muốn mua, hãy hướng dẫn bấm vào thẻ sách để mở trang chi tiết và thêm vào giỏ hàng. "
                     + "Khi tin nhắn có phần [Dữ liệu cửa hàng]: chỉ nhắc đến các cuốn sách trong đó, giá phải đúng như danh sách, "
-                    + "không bịa sách hay giá. Nếu khách hỏi cuốn nào rẻ nhất, nên mua cuốn nào, hãy chọn rõ ràng một cuốn kèm lý do ngắn. "
+                    + "không bịa sách, giá hay nội dung; thiếu thông tin thì nói chưa có thông tin. "
+                    + "Nếu khách hỏi cuốn nào rẻ nhất, nên mua cuốn nào, hãy chọn rõ ràng một cuốn kèm lý do ngắn. "
+                    + "Nếu khách hỏi muốn biết thêm về cuốn nào, hãy đưa thông tin cuốn đó và gửi kèm thẻ sách. "
                     + "Nếu là gợi ý sách mới thì nêu tên sách kèm một ý ngắn vì sao phù hợp, không cần liệt kê giá vì giao diện đã hiện thẻ sách.";
 
     // Câu hỏi nối tiếp về các sách vừa gợi ý
@@ -144,13 +147,16 @@ public class ChatService {
     }
 
     private List<Long> lastBotBookIds(List<HistoryItem> history) {
+        List<Long> fallback = List.of();
         for (int i = history.size() - 1; i >= 0; i--) {
             HistoryItem h = history.get(i);
             if ("bot".equals(h.role()) && h.bookIds() != null && !h.bookIds().isEmpty()) {
-                return h.bookIds().stream().limit(8).collect(Collectors.toList());
+                List<Long> ids = h.bookIds().stream().limit(8).collect(Collectors.toList());
+                if (ids.size() > 1) return ids;          // danh sách gợi ý đầy đủ gần nhất
+                if (fallback.isEmpty()) fallback = ids;  // tin chỉ có 1 thẻ (focus)
             }
         }
-        return List.of();
+        return fallback;
     }
 
     /** Câu xã giao ngắn: không cần tìm sách. */
@@ -164,6 +170,56 @@ public class ChatService {
             if (m.equals(s) || m.startsWith(s + " ")) return true;
         }
         return false;
+    }
+
+    private String normalize(String s) {
+        String n = java.text.Normalizer.normalize(s.toLowerCase(), java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .replace('đ', 'd');
+        return n.replaceAll("\\s+", " ").trim();
+    }
+
+    private static final String[][] ORDINALS = {
+            {"dau tien", "thu nhat", "cuon 1", "quyen 1", "cuon dau", "quyen dau"},
+            {"thu hai", "cuon 2", "quyen 2"},
+            {"thu ba", "cuon 3", "quyen 3"},
+            {"thu tu", "cuon 4", "quyen 4"}
+    };
+
+    /** Tìm các sách (trong danh sách vừa gợi ý) mà khách nhắc tên hoặc nhắc thứ tự. */
+    private List<Book> findMentioned(List<Long> prevIds, String lowerMsg) {
+        String msg = normalize(lowerMsg);
+        Map<Long, Book> byId = new HashMap<>();
+        for (Book b : bookRepository.findAllById(prevIds)) byId.put(b.getId(), b);
+
+        List<Book> matched = new ArrayList<>();
+        for (int i = 0; i < prevIds.size(); i++) {
+            Book b = byId.get(prevIds.get(i));
+            if (b == null) continue;
+
+            String shortTitle = normalize(b.getTitle().split("[(:\\-–]")[0]);
+            boolean byTitle = shortTitle.length() >= 4 && msg.contains(shortTitle);
+
+            boolean byOrdinal = false;
+            if (i < ORDINALS.length) {
+                for (String o : ORDINALS[i]) {
+                    if (msg.contains(o)) { byOrdinal = true; break; }
+                }
+            }
+            if (byTitle || byOrdinal) matched.add(b);
+        }
+        return matched;
+    }
+
+    private String detailLine(Book b) {
+        String price = b.getSalePrice() != null ? b.getSalePrice().toPlainString() + " VNĐ" : "đang cập nhật";
+        String desc = b.getDescription() != null ? truncate(b.getDescription(), 1500) : "chưa có mô tả";
+        return String.format("- %s | giá %s | số trang: %s | năm xuất bản: %s | tồn kho: %s\n  Mô tả: %s\n",
+                b.getTitle(), price,
+                b.getPages() != null ? b.getPages() : "chưa rõ",
+                b.getPublicationYear() != null ? b.getPublicationYear() : "chưa rõ",
+                b.getStockQuantity() != null ? b.getStockQuantity() : "chưa rõ",
+                desc);
     }
 
     private String bookLine(Book b, int descMax) {
@@ -199,6 +255,29 @@ public class ChatService {
         if (looksLikeSmallTalk(lower)) {
             log.info("Small talk: '{}'", userMessage);
             return new Retrieval("", new ArrayList<>());
+        }
+
+        // 1b) Khách nhắc tên/thứ tự một cuốn đã gợi ý: chỉ tập trung vào cuốn đó, hiện lại đúng thẻ cuốn đó
+        List<Long> prevIdsFocus = lastBotBookIds(history);
+        if (!prevIdsFocus.isEmpty()) {
+            Retrieval focusResult = transactionTemplate.execute(status -> {
+                List<Book> focused = findMentioned(prevIdsFocus, lower);
+                if (focused.isEmpty()) return null;
+
+                StringBuilder ctx = new StringBuilder(
+                        "Khách đang hỏi chi tiết về các cuốn sau. Chỉ tập trung vào chúng, dựa vào mô tả bên dưới, "
+                                + "không giới thiệu sách khác:\n");
+                List<Map<String, Object>> dtos = new ArrayList<>();
+                for (Book b : focused) {
+                    ctx.append(detailLine(b));
+                    dtos.add(toDto(b));
+                }
+                return new Retrieval(ctx.toString(), dtos);
+            });
+            if (focusResult != null) {
+                log.info("Focus {} cuốn: '{}'", focusResult.books().size(), userMessage);
+                return focusResult;
+            }
         }
 
         // 2) Hỏi nối tiếp về sách vừa gợi ý: đưa sách cũ làm dữ liệu, không hiện thẻ mới
@@ -314,13 +393,14 @@ public class ChatService {
                 Retrieval retrieval = retrieve(userMessage, history);
                 long t1 = System.currentTimeMillis();
 
-                // Thẻ sách chỉ gửi khi thực sự có sách mới
+                // 1) Stream câu trả lời trước
+                boolean ok = streamGemini(buildRequestBody(retrieval, userMessage, history), emitter);
+                if (!ok) sendEvent(emitter, "token", Map.of("t", FALLBACK));
+
+                // 2) Trả lời xong mới hiện thẻ sách (chỉ khi có sách mới)
                 if (!retrieval.books().isEmpty()) {
                     sendEvent(emitter, "books", retrieval.books());
                 }
-
-                boolean ok = streamGemini(buildRequestBody(retrieval, userMessage, history), emitter);
-                if (!ok) sendEvent(emitter, "token", Map.of("t", FALLBACK));
 
                 sendEvent(emitter, "done", Map.of());
                 emitter.complete();
