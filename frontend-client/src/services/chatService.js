@@ -3,17 +3,17 @@ import apiClient from './apiClient';
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
 
 // Bản không stream (dự phòng)
-export const sendChatMessage = async (message) => {
-    const res = await apiClient.post('/chat', { message }, { timeout: 60000 });
+export const sendChatMessage = async (message, history = []) => {
+    const res = await apiClient.post('/chat', { message, history }, { timeout: 60000 });
     return res?.data?.reply !== undefined ? res.data : res;
 };
 
-// Bản stream: gọi onBooks(books), onToken(text) nhiều lần, rồi onDone()
-export const streamChatMessage = async (message, { onBooks, onToken, onDone }) => {
+// Bản stream. history: [{ role: 'user' | 'bot', text, bookIds }]
+export const streamChatMessage = async (message, history, { onBooks, onToken, onDone }) => {
     const response = await fetch(`${API_BASE}/chat/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, history }),
     });
     if (!response.ok || !response.body) {
         throw new Error(`Chat stream lỗi: ${response.status}`);

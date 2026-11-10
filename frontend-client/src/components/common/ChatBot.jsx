@@ -34,49 +34,53 @@ export default function ChatBot() {
         const currentInput = input.trim();
         if (!currentInput || isLoading) return;
 
-        const botId = Date.now() + 1;
-        setMessages((prev) => [...prev, { id: Date.now(), sender: 'user', text: currentInput }]);
+        // Lịch sử gửi lên BE: bỏ lời chào đầu, bỏ tin rỗng, lấy 6 tin gần nhất
+        const history = messages
+            .filter((m) => m.id !== 1 && m.text)
+            .slice(-6)
+            .map((m) => ({
+                role: m.sender === 'user' ? 'user' : 'bot',
+                text: m.text,
+                bookIds: (m.books || []).map((b) => b.id)
+            }));
+
+        const userMsgId = Date.now();
+        const botMsgId = Date.now() + 1;
+
+        setMessages((prev) => [
+            ...prev,
+            { id: userMsgId, sender: 'user', text: currentInput },
+            { id: botMsgId, sender: 'bot', text: '', books: [] }
+        ]);
+
         setInput('');
         setIsLoading(true);
 
-        let created = false;
-        const ensureBotMessage = () => {
-            if (created) return;
-            created = true;
-            setIsLoading(false); // tắt "AI đang suy nghĩ" ngay khi có dữ liệu đầu tiên
-            setMessages((prev) => [...prev, { id: botId, sender: 'bot', text: '', books: [] }]);
-        };
-
         try {
-            await streamChatMessage(currentInput, {
+            await streamChatMessage(currentInput, history, {
                 onBooks: (books) => {
-                    ensureBotMessage();
-                    setMessages((prev) => prev.map((m) => (m.id === botId ? { ...m, books } : m)));
+                    setMessages((prev) => prev.map((m) => (m.id === botMsgId ? { ...m, books } : m)));
                 },
                 onToken: (text) => {
-                    ensureBotMessage();
                     setMessages((prev) =>
-                        prev.map((m) => (m.id === botId ? { ...m, text: m.text + text } : m))
+                        prev.map((m) => (m.id === botMsgId ? { ...m, text: m.text + text } : m))
                     );
                 }
             });
 
-            if (!created) {
-                ensureBotMessage();
-                setMessages((prev) =>
-                    prev.map((m) =>
-                        m.id === botId
-                            ? { ...m, text: 'Xin lỗi, mình chưa có câu trả lời phù hợp.' }
-                            : m
-                    )
-                );
-            }
+            setMessages((prev) =>
+                prev.map((m) => {
+                    if (m.id === botMsgId && !m.text && (!m.books || m.books.length === 0)) {
+                        return { ...m, text: 'Xin lỗi, mình chưa nhận được phản hồi phù hợp.' };
+                    }
+                    return m;
+                })
+            );
         } catch (error) {
             console.error('Lỗi chatbot:', error);
-            ensureBotMessage();
             setMessages((prev) =>
                 prev.map((m) =>
-                    m.id === botId && !m.text ? { ...m, text: getErrorText(error) } : m
+                    m.id === botMsgId && !m.text ? { ...m, text: getErrorText(error) } : m
                 )
             );
         } finally {

@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -41,9 +42,30 @@ public class ChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
     private static final String FALLBACK =
-            "Dạ, hiện tại tư vấn viên AI đang bận một chút, bạn có thể tham khảo các sách gợi ý bên dưới nhé!";
-    // Độ tương đồng thấp hơn ngưỡng này => coi là trò chuyện chung, không phải tìm sách
-    private static final double BOOK_INTENT_THRESHOLD = 0.55;
+            "Dạ, hiện tại trợ lý đang bận một chút, bạn vui lòng thử lại sau ít phút nhé!";
+    private static final int MAX_HISTORY = 6;
+    private static final int MAX_HISTORY_TEXT = 400;
+
+    private static final String SYSTEM_PROMPT =
+            "Bạn là trợ lý AI thân thiện của cửa hàng sách BookStore, trò chuyện như một cộng sự thực sự. "
+                    + "Luôn trả lời bằng tiếng Việt, tự nhiên, ngắn gọn (tối đa 3 câu), nhớ ngữ cảnh các câu trước. "
+                    + "Bạn chào hỏi và trò chuyện bình thường về mọi chủ đề, không cần nhắc đến sách nếu khách không hỏi. "
+                    + "Bạn KHÔNG có dữ liệu thời gian thực (thời tiết, giá vàng, tin tức, tỷ số): nếu được hỏi, hãy nói thật là "
+                    + "bạn không xem được thông tin trực tiếp và gợi ý khách tra cứu nguồn phù hợp, tuyệt đối không bịa số liệu. "
+                    + "Khi tin nhắn có phần [Dữ liệu cửa hàng]: chỉ nhắc đến các cuốn sách trong đó, giá phải đúng như danh sách, "
+                    + "không bịa sách hay giá. Nếu khách hỏi cuốn nào rẻ nhất, nên mua cuốn nào, hãy chọn rõ ràng một cuốn kèm lý do ngắn. "
+                    + "Nếu là gợi ý sách mới thì nêu tên sách kèm một ý ngắn vì sao phù hợp, không cần liệt kê giá vì giao diện đã hiện thẻ sách.";
+
+    // Câu hỏi nối tiếp về các sách vừa gợi ý
+    private static final Pattern FOLLOW_UP = Pattern.compile(
+            "(rẻ nhất|đắt nhất|rẻ hơn|đắt hơn|cuốn nào|quyển nào|nên mua|nên chọn|nên đọc|so sánh|"
+                    + "cuốn đầu|cuốn thứ|cuốn cuối|cuốn này|cuốn đó|quyển đó|quyển này|giá bao nhiêu|bao nhiêu tiền|"
+                    + "tóm tắt|nội dung|tác giả|khác nhau|chọn giúp|chọn cho)");
+
+    // Có từ khóa tìm sách thì hạ ngưỡng
+    private static final Pattern BOOK_WORDS = Pattern.compile(
+            "(sách|truyện|tiểu thuyết|cuốn|quyển|tìm|gợi ý|giới thiệu|đọc|mua)");
+
     private final BookRepository bookRepository;
     private final GeminiEmbeddingService geminiEmbeddingService;
     private final ObjectMapper objectMapper;
@@ -55,18 +77,31 @@ public class ChatService {
     @Value("${gemini.api.chat-model:gemini-3.8-flash}")
     private String chatModel;
 
+    // Điểm tương đồng cao nhất phải >= ngưỡng mới coi là tìm sách (xem log "Top similarity" để chỉnh)
+    @Value("${chat.book-intent-threshold:0.62}")
+    private double bookIntentThreshold;
+
+    // Ngưỡng thấp hơn khi câu có từ khóa tìm sách
+    @Value("${chat.book-intent-threshold-keyword:0.5}")
+    private double bookIntentThresholdKeyword;
+
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5)).build();
 
-    // Cache vector sách và vector câu hỏi
     private final Map<Long, String> rawCache = new ConcurrentHashMap<>();
     private final Map<Long, List<Double>> vectorCache = new ConcurrentHashMap<>();
     private final Map<String, List<Double>> queryCache = new ConcurrentHashMap<>();
 
     private record BookSimilarity(Book book, double similarity) {}
 
+    /** role: "user" hoặc "bot"; bookIds: sách bot đã gợi ý trong tin đó. */
+    public record HistoryItem(String role, String text, List<Long> bookIds) {}
+
+    /** context: dữ liệu cửa hàng đưa cho AI (có thể rỗng); books: thẻ sách MỚI cần hiển thị (có thể rỗng). */
     public record Retrieval(String context, List<Map<String, Object>> books) {}
+
+    // ===================== Tiện ích =====================
 
     private List<Double> getBookVector(Book book) {
         String raw = book.getEmbedding();
@@ -77,11 +112,11 @@ public class ChatService {
         return vectorCache.get(book.getId());
     }
 
-    private List<Double> getQueryVector(String message) {
-        String key = message.trim().toLowerCase();
+    private List<Double> getQueryVector(String text) {
+        String key = text.trim().toLowerCase();
         List<Double> cached = queryCache.get(key);
         if (cached != null) return cached;
-        List<Double> vec = geminiEmbeddingService.getEmbedding(message);
+        List<Double> vec = geminiEmbeddingService.getEmbedding(text);
         if (vec != null && !vec.isEmpty()) {
             if (queryCache.size() > 500) queryCache.clear();
             queryCache.put(key, vec);
@@ -89,91 +124,208 @@ public class ChatService {
         return vec;
     }
 
-    /** Embed câu hỏi + tìm sách liên quan + dựng context/DTO. */
-    public Retrieval retrieve(String userMessage) {
-        List<Double> queryVector = getQueryVector(userMessage);
+    private String truncate(String s, int max) {
+        return s.length() > max ? s.substring(0, max) + "..." : s;
+    }
+
+    private List<HistoryItem> cleanHistory(List<HistoryItem> history) {
+        if (history == null || history.isEmpty()) return List.of();
+        List<HistoryItem> valid = history.stream()
+                .filter(h -> h != null && h.text() != null && !h.text().isBlank())
+                .collect(Collectors.toList());
+        return valid.subList(Math.max(0, valid.size() - MAX_HISTORY), valid.size());
+    }
+
+    private String lastUserText(List<HistoryItem> history) {
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if ("user".equals(history.get(i).role())) return history.get(i).text();
+        }
+        return null;
+    }
+
+    private List<Long> lastBotBookIds(List<HistoryItem> history) {
+        for (int i = history.size() - 1; i >= 0; i--) {
+            HistoryItem h = history.get(i);
+            if ("bot".equals(h.role()) && h.bookIds() != null && !h.bookIds().isEmpty()) {
+                return h.bookIds().stream().limit(8).collect(Collectors.toList());
+            }
+        }
+        return List.of();
+    }
+
+    /** Câu xã giao ngắn: không cần tìm sách. */
+    private boolean looksLikeSmallTalk(String msg) {
+        String m = msg.trim().toLowerCase().replaceAll("[!?.,~]+$", "");
+        if (m.length() > 25) return false;
+        String[] smallTalk = {"hi", "hello", "hey", "alo", "xin chào", "chào", "chào bạn", "ê", "yo",
+                "bạn khỏe không", "bạn khoẻ không", "khỏe không", "cảm ơn", "cám ơn", "thanks",
+                "thank you", "ok", "oke", "okie", "bạn là ai", "bạn tên gì", "tạm biệt", "bye", "haha", "hihi"};
+        for (String s : smallTalk) {
+            if (m.equals(s) || m.startsWith(s + " ")) return true;
+        }
+        return false;
+    }
+
+    private String bookLine(Book b, int descMax) {
+        String price = b.getSalePrice() != null ? b.getSalePrice().toPlainString() + " VNĐ" : "đang cập nhật";
+        String desc = b.getDescription() != null ? truncate(b.getDescription(), descMax) : "chưa có mô tả";
+        return String.format("- %s | giá %s | %s\n", b.getTitle(), price, desc);
+    }
+
+    private Map<String, Object> toDto(Book b) {
+        String thumb = null;
+        if (b.getImages() != null && !b.getImages().isEmpty()) {
+            thumb = b.getImages().stream()
+                    .filter(img -> Boolean.TRUE.equals(img.getIsPrimary()))
+                    .findFirst()
+                    .map(BookImage::getImageUrl)
+                    .orElse(b.getImages().get(0).getImageUrl());
+        }
+        Map<String, Object> dto = new HashMap<>();
+        dto.put("id", b.getId());
+        dto.put("title", b.getTitle());
+        dto.put("slug", b.getSlug());
+        dto.put("price", b.getSalePrice());
+        dto.put("imageUrl", thumb);
+        return dto;
+    }
+
+    // ===================== Phân loại + tìm sách =====================
+
+    public Retrieval retrieve(String userMessage, List<HistoryItem> history) {
+        String lower = userMessage.trim().toLowerCase();
+
+        // 1) Xã giao: không tìm sách
+        if (looksLikeSmallTalk(lower)) {
+            log.info("Small talk: '{}'", userMessage);
+            return new Retrieval("", new ArrayList<>());
+        }
+
+        // 2) Hỏi nối tiếp về sách vừa gợi ý: đưa sách cũ làm dữ liệu, không hiện thẻ mới
+        List<Long> prevIds = lastBotBookIds(history);
+        if (!prevIds.isEmpty() && lower.length() < 80 && FOLLOW_UP.matcher(lower).find()) {
+            log.info("Follow-up về {} sách trước: '{}'", prevIds.size(), userMessage);
+            return transactionTemplate.execute(status -> {
+                StringBuilder ctx = new StringBuilder("Các sách đã gợi ý cho khách ở lượt trước:\n");
+                for (Book b : bookRepository.findAllById(prevIds)) ctx.append(bookLine(b, 150));
+                return new Retrieval(ctx.toString(), new ArrayList<>());
+            });
+        }
+
+        // 3) Tìm sách bằng vector. Câu ngắn thì ghép với câu trước để hiểu ngữ cảnh
+        String embedText = userMessage;
+        String lastUser = lastUserText(history);
+        if (lastUser != null && userMessage.trim().split("\\s+").length < 4) {
+            embedText = lastUser + ". " + userMessage;
+        }
+        List<Double> queryVector = getQueryVector(embedText);
+        if (queryVector == null || queryVector.isEmpty()) {
+            return new Retrieval("", new ArrayList<>());
+        }
+
+        double threshold = BOOK_WORDS.matcher(lower).find() ? bookIntentThresholdKeyword : bookIntentThreshold;
 
         return transactionTemplate.execute(status -> {
             List<Book> allBooks = bookRepository.findAll();
             List<BookSimilarity> relevant = new ArrayList<>();
-
-            if (queryVector != null && !queryVector.isEmpty()) {
-                for (Book book : allBooks) {
-                    if (book.getEmbedding() != null && !book.getEmbedding().isBlank()) {
-                        double sim = VectorUtils.cosineSimilarity(queryVector, getBookVector(book));
-                        if (sim > 0.3) relevant.add(new BookSimilarity(book, sim));
-                    }
+            for (Book book : allBooks) {
+                if (book.getEmbedding() != null && !book.getEmbedding().isBlank()) {
+                    double sim = VectorUtils.cosineSimilarity(queryVector, getBookVector(book));
+                    relevant.add(new BookSimilarity(book, sim));
                 }
-                relevant.sort((a, b) -> Double.compare(b.similarity(), a.similarity()));
+            }
+            relevant.sort((a, b) -> Double.compare(b.similarity(), a.similarity()));
+
+            double topSim = relevant.isEmpty() ? 0 : relevant.get(0).similarity();
+            log.info("Top similarity cho '{}' = {} (ngưỡng {})", userMessage, topSim, threshold);
+
+            if (relevant.isEmpty() || topSim < threshold) {
+                return new Retrieval("", new ArrayList<>());
             }
 
-            List<Book> top = relevant.stream().limit(4).map(BookSimilarity::book).collect(Collectors.toList());
-            if (top.isEmpty()) top = allBooks.stream().limit(4).collect(Collectors.toList());
+            List<Book> top = relevant.stream()
+                    .filter(r -> r.similarity() >= 0.3)
+                    .limit(4)
+                    .map(BookSimilarity::book)
+                    .collect(Collectors.toList());
 
-            StringBuilder context = new StringBuilder("Sách hiện có:\n");
+            StringBuilder ctx = new StringBuilder("Sách tìm được trong cửa hàng:\n");
             List<Map<String, Object>> dtos = new ArrayList<>();
-
             for (Book b : top) {
-                String desc = b.getDescription() != null ? b.getDescription() : "Chưa có mô tả";
-                if (desc.length() > 200) desc = desc.substring(0, 200) + "...";
-                context.append(String.format("- %s: %s\n", b.getTitle(), desc));
-
-                String thumb = null;
-                if (b.getImages() != null && !b.getImages().isEmpty()) {
-                    thumb = b.getImages().stream()
-                            .filter(img -> Boolean.TRUE.equals(img.getIsPrimary()))
-                            .findFirst()
-                            .map(BookImage::getImageUrl)
-                            .orElse(b.getImages().get(0).getImageUrl());
-                }
-                Map<String, Object> dto = new HashMap<>();
-                dto.put("id", b.getId());
-                dto.put("title", b.getTitle());
-                dto.put("slug", b.getSlug());
-                dto.put("price", b.getSalePrice());
-                dto.put("imageUrl", thumb);
-                dtos.add(dto);
+                ctx.append(bookLine(b, 200));
+                dtos.add(toDto(b));
             }
-            return new Retrieval(context.toString(), dtos);
+            return new Retrieval(ctx.toString(), dtos);
         });
     }
 
-    private String buildPrompt(Retrieval r, String userMessage) {
-        return r.context()
-                + "\nKhách hỏi: \"" + userMessage + "\"\n"
-                + "Bạn là nhân viên tư vấn của BookStore. Trả lời thân thiện, tối đa 2 câu, "
-                + "không liệt kê, không nhắc giá. CHỈ gợi ý sách có trong danh sách trên.";
+    // ===================== Dựng request Gemini =====================
+
+    private Map<String, Object> buildRequestBody(Retrieval r, String userMessage, List<HistoryItem> history) {
+        // Gom thành các lượt xen kẽ user/model, bắt đầu bằng user
+        List<String[]> turns = new ArrayList<>();
+        for (HistoryItem h : history) {
+            String role = "user".equals(h.role()) ? "user" : "model";
+            String text = truncate(h.text(), MAX_HISTORY_TEXT);
+            addTurn(turns, role, text);
+        }
+        String current = r.context().isEmpty()
+                ? userMessage
+                : "[Dữ liệu cửa hàng]\n" + r.context() + "\n[Khách nói]\n" + userMessage;
+        addTurn(turns, "user", current);
+
+        List<Map<String, Object>> contents = new ArrayList<>();
+        for (String[] t : turns) {
+            contents.add(Map.of("role", t[0], "parts", List.of(Map.of("text", t[1]))));
+        }
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("systemInstruction", Map.of("parts", List.of(Map.of("text", SYSTEM_PROMPT))));
+        body.put("contents", contents);
+        body.put("generationConfig", Map.of("maxOutputTokens", 1024, "temperature", 0.7));
+        return body;
     }
 
-    private Map<String, Object> buildRequestBody(String prompt) {
-        // Nếu model hỗ trợ, thêm "thinkingConfig" vào generationConfig để tắt/giảm suy luận
-        return Map.of(
-                "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
-                "generationConfig", Map.of("maxOutputTokens", 300, "temperature", 0.4));
+    private void addTurn(List<String[]> turns, String role, String text) {
+        if (turns.isEmpty() && role.equals("model")) return; // phải bắt đầu bằng user
+        if (!turns.isEmpty() && turns.get(turns.size() - 1)[0].equals(role)) {
+            String[] last = turns.get(turns.size() - 1);
+            last[1] = last[1] + "\n" + text; // gộp 2 lượt cùng vai
+        } else {
+            turns.add(new String[]{role, text});
+        }
     }
 
     // ===================== Streaming =====================
 
-    public void streamChat(String userMessage, SseEmitter emitter) {
+    private void sendEvent(SseEmitter emitter, String name, Object data) {
+        try {
+            emitter.send(SseEmitter.event().name(name).data(objectMapper.writeValueAsString(data)));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    public void streamChat(String userMessage, List<HistoryItem> rawHistory, SseEmitter emitter) {
         executor.execute(() -> {
             try {
                 long t0 = System.currentTimeMillis();
-                Retrieval retrieval = retrieve(userMessage);
+                List<HistoryItem> history = cleanHistory(rawHistory);
+                Retrieval retrieval = retrieve(userMessage, history);
                 long t1 = System.currentTimeMillis();
 
-                // 1) Gửi thẻ sách ngay
-                emitter.send(SseEmitter.event().name("books")
-                        .data(objectMapper.writeValueAsString(retrieval.books())));
-
-                // 2) Stream câu trả lời
-                boolean ok = streamGemini(buildPrompt(retrieval, userMessage), emitter);
-                if (!ok) {
-                    emitter.send(SseEmitter.event().name("token")
-                            .data(objectMapper.writeValueAsString(Map.of("t", FALLBACK))));
+                // Thẻ sách chỉ gửi khi thực sự có sách mới
+                if (!retrieval.books().isEmpty()) {
+                    sendEvent(emitter, "books", retrieval.books());
                 }
-                emitter.send(SseEmitter.event().name("done").data("{}"));
+
+                boolean ok = streamGemini(buildRequestBody(retrieval, userMessage, history), emitter);
+                if (!ok) sendEvent(emitter, "token", Map.of("t", FALLBACK));
+
+                sendEvent(emitter, "done", Map.of());
                 emitter.complete();
-                log.info("Chat stream: retrieve={}ms, total={}ms", t1 - t0, System.currentTimeMillis() - t0);
+                log.info("Chat stream: retrieve={}ms, total={}ms, history={}, cards={}",
+                        t1 - t0, System.currentTimeMillis() - t0, history.size(), retrieval.books().size());
             } catch (Exception e) {
                 log.error("Lỗi stream chat: {}", e.getMessage());
                 emitter.completeWithError(e);
@@ -181,24 +333,22 @@ public class ChatService {
         });
     }
 
-    private boolean streamGemini(String prompt, SseEmitter emitter) {
+    private boolean streamGemini(Map<String, Object> body, SseEmitter emitter) {
         try {
             String url = "https://generativelanguage.googleapis.com/v1beta/models/" + chatModel
                     + ":streamGenerateContent?alt=sse&key=" + geminiApiKey;
-            String json = objectMapper.writeValueAsString(buildRequestBody(prompt));
-
             HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(30))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json))
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                     .build();
 
             HttpResponse<java.util.stream.Stream<String>> response =
                     httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
 
             if (response.statusCode() != 200) {
-                log.warn("Gemini stream trả {}", response.statusCode());
-                response.body().close();
+                String err = response.body().limit(20).collect(Collectors.joining("\n"));
+                log.warn("Gemini stream trả {}: {}", response.statusCode(), err);
                 return false;
             }
 
@@ -207,17 +357,18 @@ public class ChatService {
                 if (!line.startsWith("data:")) return;
                 try {
                     JsonNode node = objectMapper.readTree(line.substring(5).trim());
-                    String text = node.path("candidates").path(0).path("content")
-                            .path("parts").path(0).path("text").asText("");
-                    if (!text.isEmpty()) {
-                        gotText[0] = true;
-                        emitter.send(SseEmitter.event().name("token")
-                                .data(objectMapper.writeValueAsString(Map.of("t", text))));
+                    for (JsonNode part : node.path("candidates").path(0).path("content").path("parts")) {
+                        String text = part.path("text").asText("");
+                        if (!text.isEmpty()) {
+                            gotText[0] = true;
+                            sendEvent(emitter, "token", Map.of("t", text));
+                        }
                     }
                 } catch (Exception e) {
                     throw new RuntimeException(e);
                 }
             });
+            if (!gotText[0]) log.warn("Gemini stream trả 200 nhưng không có chữ (có thể hết token do thinking)");
             return gotText[0];
         } catch (Exception e) {
             log.error("Lỗi Gemini stream: {}", e.getMessage());
@@ -225,102 +376,30 @@ public class ChatService {
         }
     }
 
-    // ===================== Không stream (giữ lại) =====================
+    // ===================== Không stream =====================
 
-    public Map<String, Object> processUserQuery(String userMessage) {
-        List<Double> queryVector = geminiEmbeddingService.getEmbedding(userMessage);
-
-        Retrieval retrieval = transactionTemplate.execute(status -> {
-            List<Book> allBooks = bookRepository.findAll();
-            List<BookSimilarity> relevantBooks = new ArrayList<>();
-
-            if (queryVector != null && !queryVector.isEmpty()) {
-                for (Book book : allBooks) {
-                    if (book.getEmbedding() != null && !book.getEmbedding().isBlank()) {
-                        double similarity = VectorUtils.cosineSimilarity(queryVector, getBookVector(book));
-                        if (similarity > 0.3) {
-                            relevantBooks.add(new BookSimilarity(book, similarity));
-                        }
-                    }
-                }
-                relevantBooks.sort((a, b) -> Double.compare(b.similarity(), a.similarity()));
-            }
-
-            // Không có sách đủ gần => trò chuyện chung
-            boolean bookIntent = !relevantBooks.isEmpty()
-                    && relevantBooks.get(0).similarity() >= BOOK_INTENT_THRESHOLD;
-            if (!bookIntent) {
-                return new Retrieval("", new ArrayList<>());
-            }
-
-            List<Book> top = relevantBooks.stream().limit(4).map(BookSimilarity::book).collect(Collectors.toList());
-
-            StringBuilder context = new StringBuilder("Sách hiện có tại cửa hàng:\n");
-            List<Map<String, Object>> dtos = new ArrayList<>();
-            for (Book b : top) {
-                String desc = b.getDescription() != null ? b.getDescription() : "Chưa có mô tả";
-                if (desc.length() > 200) desc = desc.substring(0, 200) + "...";
-                context.append(String.format("- %s | %s VNĐ | %s\n",
-                        b.getTitle(),
-                        b.getSalePrice() != null ? b.getSalePrice().toPlainString() : "Đang cập nhật",
-                        desc));
-
-                String thumb = null;
-                if (b.getImages() != null && !b.getImages().isEmpty()) {
-                    thumb = b.getImages().stream()
-                            .filter(img -> Boolean.TRUE.equals(img.getIsPrimary()))
-                            .findFirst()
-                            .map(BookImage::getImageUrl)
-                            .orElse(b.getImages().get(0).getImageUrl());
-                }
-                Map<String, Object> dto = new HashMap<>();
-                dto.put("id", b.getId());
-                dto.put("title", b.getTitle());
-                dto.put("slug", b.getSlug());
-                dto.put("price", b.getSalePrice());
-                dto.put("imageUrl", thumb);
-                dtos.add(dto);
-            }
-            return new Retrieval(context.toString(), dtos);
-        });
-
-        String persona = "Bạn là trợ lý AI thân thiện của cửa hàng sách BookStore. "
-                + "Trả lời bằng tiếng Việt, tự nhiên, ngắn gọn (tối đa 3 câu). "
-                + "Bạn có thể chào hỏi và trò chuyện bình thường về mọi chủ đề. "
-                + "Bạn KHÔNG có dữ liệu thời gian thực (thời tiết, giá vàng, tin tức, tỷ số); "
-                + "nếu được hỏi thì nói thật là bạn không xem được thông tin trực tiếp và gợi ý khách tra cứu nguồn phù hợp, không được bịa số liệu. ";
-
-        String prompt;
-        if (retrieval.books().isEmpty()) {
-            prompt = persona
-                    + "Sau khi trả lời, có thể nhẹ nhàng hỏi khách có cần tìm sách gì không (không bắt buộc).\n"
-                    + "Khách nói: \"" + userMessage + "\"";
-        } else {
-            prompt = persona
-                    + "Khách đang tìm sách. Chỉ gợi ý các cuốn có trong danh sách dưới đây, nhắc tên sách kèm một ý ngắn vì sao phù hợp, không lặp lại giá.\n"
-                    + retrieval.context()
-                    + "\nKhách nói: \"" + userMessage + "\"";
-        }
-
-        String aiReply = callGeminiGenerateContent(prompt);
+    public Map<String, Object> processUserQuery(String userMessage, List<HistoryItem> rawHistory) {
+        List<HistoryItem> history = cleanHistory(rawHistory);
+        Retrieval retrieval = retrieve(userMessage, history);
+        String reply = callGeminiGenerateContent(buildRequestBody(retrieval, userMessage, history));
 
         Map<String, Object> result = new HashMap<>();
-        result.put("reply", aiReply);
+        result.put("reply", reply);
         result.put("books", retrieval.books());
         return result;
     }
 
-    private String callGeminiGenerateContent(String prompt) {
+    private String callGeminiGenerateContent(Map<String, Object> body) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
-        factory.setReadTimeout(Duration.ofSeconds(15));
+        factory.setReadTimeout(Duration.ofSeconds(30));
         RestTemplate restTemplate = new RestTemplate(factory);
 
         String url = "https://generativelanguage.googleapis.com/v1beta/models/" + chatModel
                 + ":generateContent?key=" + geminiApiKey;
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        HttpEntity<Map<String, Object>> entity = new HttpEntity<>(buildRequestBody(prompt), headers);
+        HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
@@ -329,7 +408,7 @@ public class ChatService {
                     List<?> candidates = (List<?>) response.getBody().get("candidates");
                     if (candidates != null && !candidates.isEmpty()) {
                         Map<?, ?> content = (Map<?, ?>) ((Map<?, ?>) candidates.get(0)).get("content");
-                        List<?> parts = (List<?>) content.get("parts");
+                        List<?> parts = content == null ? null : (List<?>) content.get("parts");
                         if (parts != null && !parts.isEmpty()) {
                             return (String) ((Map<?, ?>) parts.get(0)).get("text");
                         }
