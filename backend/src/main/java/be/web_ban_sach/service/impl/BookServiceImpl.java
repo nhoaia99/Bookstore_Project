@@ -10,7 +10,9 @@ import be.web_ban_sach.exception.ResourceNotFoundException;
 import be.web_ban_sach.repository.*;
 import be.web_ban_sach.service.BookService;
 import be.web_ban_sach.service.CategoryService;
+import be.web_ban_sach.service.GeminiEmbeddingService; // <-- Thêm import này
 import be.web_ban_sach.util.SlugUtils;
+import com.fasterxml.jackson.databind.ObjectMapper; // <-- Thêm import này
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
@@ -30,9 +32,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.*;
 
-/**
- * Cài đặt nghiệp vụ quản lý sách, bộ lọc tìm kiếm động và quan hệ nhiều-nhiều.
- */
 @Service
 @RequiredArgsConstructor
 public class BookServiceImpl implements BookService {
@@ -46,20 +45,22 @@ public class BookServiceImpl implements BookService {
     private final ReviewRepository reviewRepository;
     private final CategoryService categoryService;
 
+    // 👇 Thêm 2 bean này cho Vector Embedding
+    private final GeminiEmbeddingService geminiEmbeddingService;
+    private final ObjectMapper objectMapper;
+
     @Override
     @Transactional(readOnly = true)
     public PageResponse<BookSummaryResponse> getBooks(BookFilterRequest filterRequest) {
-        // 1. Xây dựng Specification lọc động đa điều kiện
+        // ... (giữ nguyên code cũ của getBooks)
         Specification<Book> spec = (root, query, cb) -> {
             query.distinct(true);
             List<Predicate> predicates = new ArrayList<>();
 
-            // Trạng thái sách: Chỉ lọc theo trạng thái nếu có chỉ định rõ
             if (filterRequest.getStatus() != null) {
                 predicates.add(cb.equal(root.get("status"), filterRequest.getStatus()));
             }
 
-            // Lọc theo Danh mục (Bao gồm cả danh mục con)
             Set<Long> targetCategoryIds = Collections.emptySet();
             if (StringUtils.hasText(filterRequest.getCategorySlug())) {
                 targetCategoryIds = categoryService.getAllDescendantCategoryIdsBySlug(filterRequest.getCategorySlug().trim());
@@ -72,7 +73,6 @@ public class BookServiceImpl implements BookService {
                 predicates.add(categoryJoin.get("id").in(targetCategoryIds));
             }
 
-            // Lọc theo Tác giả
             if (StringUtils.hasText(filterRequest.getAuthorSlug())) {
                 Join<Book, BookAuthor> bookAuthorJoin = root.join("bookAuthors", JoinType.INNER);
                 Join<BookAuthor, Author> authorJoin = bookAuthorJoin.join("author", JoinType.INNER);
@@ -82,12 +82,10 @@ public class BookServiceImpl implements BookService {
                 predicates.add(cb.equal(bookAuthorJoin.get("author").get("id"), filterRequest.getAuthorId()));
             }
 
-            // Lọc theo Nhà xuất bản
             if (filterRequest.getPublisherId() != null) {
                 predicates.add(cb.equal(root.get("publisher").get("id"), filterRequest.getPublisherId()));
             }
 
-            // Lọc theo Khoảng giá (salePrice)
             if (filterRequest.getMinPrice() != null) {
                 predicates.add(cb.greaterThanOrEqualTo(root.get("salePrice"), filterRequest.getMinPrice()));
             }
@@ -95,12 +93,10 @@ public class BookServiceImpl implements BookService {
                 predicates.add(cb.lessThanOrEqualTo(root.get("salePrice"), filterRequest.getMaxPrice()));
             }
 
-            // Lọc theo Loại bìa
             if (filterRequest.getCoverType() != null) {
                 predicates.add(cb.equal(root.get("coverType"), filterRequest.getCoverType()));
             }
 
-            // Tìm kiếm theo từ khóa (tiêu đề hoặc mô tả)
             if (StringUtils.hasText(filterRequest.getKeyword())) {
                 String pattern = "%" + filterRequest.getKeyword().trim().toLowerCase() + "%";
                 Predicate titleMatch = cb.like(cb.lower(root.get("title")), pattern);
@@ -111,7 +107,6 @@ public class BookServiceImpl implements BookService {
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 
-        // 2. Xử lý sắp xếp (Sorting)
         Sort sort;
         String sortOption = filterRequest.getSort() != null ? filterRequest.getSort().toLowerCase() : "newest";
         switch (sortOption) {
@@ -126,10 +121,7 @@ public class BookServiceImpl implements BookService {
         int pageSize = (filterRequest.getSize() != null && filterRequest.getSize() > 0) ? filterRequest.getSize() : 12;
         Pageable pageable = PageRequest.of(pageIndex, pageSize, sort);
 
-        // 3. Thực thi truy vấn phân trang
         Page<Book> bookPage = bookRepository.findAll(spec, pageable);
-
-        // 4. Ánh xạ sang danh sách BookSummaryResponse
         Page<BookSummaryResponse> responsePage = bookPage.map(this::mapToSummaryResponse);
         return PageResponse.fromPage(responsePage);
     }
@@ -139,10 +131,7 @@ public class BookServiceImpl implements BookService {
     public BookDetailResponse getBookBySlug(String slug) {
         Book book = bookRepository.findBySlug(slug)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sách với đường dẫn: " + slug));
-
-        // Tăng lượt xem cho sách
         bookRepository.incrementViewCount(book.getId());
-
         return mapToDetailResponse(book);
     }
 
@@ -157,34 +146,31 @@ public class BookServiceImpl implements BookService {
     @Override
     @Transactional
     public BookDetailResponse createBook(BookCreateRequest request) {
-        // 1. Kiểm tra Nhà xuất bản
         Publisher publisher = publisherRepository.findById(request.getPublisherId())
                 .orElseThrow(() -> new BadRequestException("Không tìm thấy Nhà xuất bản với ID: " + request.getPublisherId()));
 
-        // 2. Tạo Slug URL an toàn
         String slug = StringUtils.hasText(request.getSlug()) ? SlugUtils.toSlug(request.getSlug()) : SlugUtils.toSlug(request.getTitle());
         if (bookRepository.existsBySlug(slug)) {
             slug = slug + "-" + System.currentTimeMillis() % 100000;
         }
 
-        // 3. Tạo mã SKU nếu chưa cung cấp
         String sku = StringUtils.hasText(request.getSku()) ? request.getSku().trim() : "SKU-" + System.currentTimeMillis();
         if (bookRepository.existsBySku(sku)) {
             throw new BadRequestException("Mã SKU '" + sku + "' đã tồn tại!");
         }
 
-        // 4. Kiểm tra ISBN nếu có
         if (StringUtils.hasText(request.getIsbn()) && bookRepository.existsByIsbn(request.getIsbn().trim())) {
             throw new BadRequestException("Mã ISBN '" + request.getIsbn() + "' đã tồn tại!");
         }
 
-        // 5. Kiểm tra danh mục
         List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
         if (categories.isEmpty()) {
             throw new BadRequestException("Vui lòng chọn ít nhất một danh mục hợp lệ!");
         }
 
-        // 6. Khởi tạo thực thể Book
+        // 👇 Tự động tạo Vector Embedding từ Tiêu đề và Mô tả sách
+        String embeddingJson = generateBookEmbedding(request.getTitle(), request.getDescription());
+
         Book book = Book.builder()
                 .publisher(publisher)
                 .title(request.getTitle().trim())
@@ -204,14 +190,12 @@ public class BookServiceImpl implements BookService {
                 .publicationYear(request.getPublicationYear())
                 .status(request.getStatus() != null ? request.getStatus() : BookStatus.published)
                 .categories(categories)
+                .embedding(embeddingJson) // 👇 Lưu vector vào entity
                 .build();
 
         Book savedBook = bookRepository.save(book);
 
-        // 7. Đồng bộ Tác giả vào bảng liên kết book_authors
         syncBookAuthors(savedBook, request.getAuthors(), request.getAuthorIds());
-
-        // 8. Đồng bộ Hình ảnh vào bảng liên kết book_images
         syncBookImages(savedBook, request.getImages());
 
         Book reloadedBook = bookRepository.findById(savedBook.getId()).orElse(savedBook);
@@ -225,12 +209,10 @@ public class BookServiceImpl implements BookService {
         Book book = bookRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sách với ID: " + id));
 
-        // 1. Kiểm tra Nhà xuất bản
         Publisher publisher = publisherRepository.findById(request.getPublisherId())
                 .orElseThrow(() -> new BadRequestException("Không tìm thấy Nhà xuất bản với ID: " + request.getPublisherId()));
         book.setPublisher(publisher);
 
-        // 2. Cập nhật Slug nếu có thay đổi
         if (StringUtils.hasText(request.getSlug())) {
             String newSlug = SlugUtils.toSlug(request.getSlug());
             if (!newSlug.equals(book.getSlug()) && bookRepository.existsBySlug(newSlug)) {
@@ -239,7 +221,6 @@ public class BookServiceImpl implements BookService {
             book.setSlug(newSlug);
         }
 
-        // 3. Cập nhật SKU
         if (StringUtils.hasText(request.getSku())) {
             String newSku = request.getSku().trim();
             if (!newSku.equals(book.getSku()) && bookRepository.existsBySku(newSku)) {
@@ -248,7 +229,6 @@ public class BookServiceImpl implements BookService {
             book.setSku(newSku);
         }
 
-        // 4. Cập nhật ISBN
         if (StringUtils.hasText(request.getIsbn())) {
             String newIsbn = request.getIsbn().trim();
             if (!newIsbn.equals(book.getIsbn()) && bookRepository.existsByIsbn(newIsbn)) {
@@ -257,7 +237,6 @@ public class BookServiceImpl implements BookService {
             book.setIsbn(newIsbn);
         }
 
-        // 5. Cập nhật các trường cơ bản
         book.setTitle(request.getTitle().trim());
         book.setDescription(request.getDescription());
         book.setPreviewFileUrl(request.getPreviewFileUrl());
@@ -278,18 +257,21 @@ public class BookServiceImpl implements BookService {
             book.setStatus(request.getStatus());
         }
 
-        // 6. Cập nhật Danh mục (bảng book_categories)
+        // 👇 Cập nhật lại Vector Embedding khi thông tin sách thay đổi
+        String embeddingJson = generateBookEmbedding(request.getTitle(), request.getDescription());
+        if (embeddingJson != null) {
+            book.setEmbedding(embeddingJson);
+        }
+
         List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
         if (categories.isEmpty()) {
             throw new BadRequestException("Vui lòng chọn ít nhất một danh mục hợp lệ!");
         }
         book.setCategories(categories);
 
-        // 7. Đồng bộ Tác giả (bảng book_authors)
         book.getBookAuthors().clear();
         syncBookAuthors(book, request.getAuthors(), request.getAuthorIds());
 
-        // 8. Đồng bộ Hình ảnh (bảng book_images)
         if (request.getImages() != null && !request.getImages().isEmpty()) {
             book.getImages().clear();
             syncBookImages(book, request.getImages());
@@ -305,8 +287,6 @@ public class BookServiceImpl implements BookService {
     public void deleteBook(Long id) {
         Book book = bookRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sách với ID: " + id));
-
-        // Đổi trạng thái sang hidden thay vì xóa cứng để bảo vệ dữ liệu đơn hàng
         book.setStatus(BookStatus.hidden);
         bookRepository.save(book);
         log.info("Đã ẩn sách với ID: [{}]", id);
@@ -347,13 +327,22 @@ public class BookServiceImpl implements BookService {
         return mapToDetailResponse(saved);
     }
 
-    // ====================================================================
-    // CÁC HÀM TIỆN ÍCH HỖ TRỢ XỬ LÝ LIÊN KẾT & ÁNH XẠ DTO
-    // ====================================================================
+    // 👇 Hàm phụ trợ tạo embedding JSON
+    private String generateBookEmbedding(String title, String description) {
+        try {
+            String textToEmbed = title + " " + (description != null ? description : "");
+            List<Double> vectorList = geminiEmbeddingService.getEmbedding(textToEmbed);
+            if (vectorList != null && !vectorList.isEmpty()) {
+                return objectMapper.writeValueAsString(vectorList);
+            }
+        } catch (Exception e) {
+            log.error("Lỗi khi tạo embedding cho sách: {}", e.getMessage());
+        }
+        return null;
+    }
 
     private void syncBookAuthors(Book book, List<BookAuthorRequest> authorsReq, List<Long> authorIds) {
         List<BookAuthor> list = book.getBookAuthors();
-
         if (authorsReq != null && !authorsReq.isEmpty()) {
             for (BookAuthorRequest req : authorsReq) {
                 Author author = authorRepository.findById(req.getAuthorId())
@@ -385,7 +374,6 @@ public class BookServiceImpl implements BookService {
         if (imagesReq == null || imagesReq.isEmpty()) {
             return;
         }
-
         List<BookImage> list = book.getImages();
         boolean hasPrimary = imagesReq.stream().anyMatch(img -> Boolean.TRUE.equals(img.getIsPrimary()));
 
