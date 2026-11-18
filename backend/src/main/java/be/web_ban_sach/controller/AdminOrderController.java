@@ -50,8 +50,10 @@ public class AdminOrderController {
         return ResponseEntity.ok(ApiResponse.success("Lấy chi tiết đơn hàng thành công!", response));
     }
 
+    public record ResolveDeliveryIssueRequest(String action, String adminNote) {}
+
     /**
-     * API 3.2. Chuyển trạng thái đơn hàng (confirmed -> processing -> shipping -> completed).
+     * API 3.2. Chuyển trạng thái đơn hàng (confirmed -> processing -> shipping).
      * PATCH /api/admin/orders/{id}/status
      */
     @PatchMapping("/{id}/status")
@@ -71,5 +73,33 @@ public class AdminOrderController {
                                  "recipientName", response.getRecipientName() != null ? response.getRecipientName() : "")
         );
         return ResponseEntity.ok(ApiResponse.success("Cập nhật trạng thái đơn hàng thành công!", response));
+    }
+
+    /**
+     * API 3.3. Admin / Nhân viên xử lý khiếu nại "Chưa nhận được hàng" của khách:
+     * - CONTINUE_SHIPPING: Gia hạn giao hàng & reset bộ đếm 7 ngày
+     * - CANCEL_REFUND: Giao thất bại / thất lạc -> Hủy đơn, hoàn kho & hoàn tiền
+     * - CONFIRM_DELIVERED: Đã đối soát khách đã nhận được hàng -> chuyển sang completed
+     * POST /api/admin/orders/{id}/resolve-issue
+     */
+    @PostMapping("/{id}/resolve-issue")
+    public ResponseEntity<ApiResponse<OrderDetailResponse>> resolveDeliveryIssue(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @PathVariable Long id,
+            @RequestBody ResolveDeliveryIssueRequest request) {
+        String action = request != null ? request.action() : "CONTINUE_SHIPPING";
+        String adminNote = request != null ? request.adminNote() : null;
+        OrderDetailResponse response = orderService.resolveDeliveryIssue(id, action, adminNote);
+        ActivityRole role = (currentUser != null && currentUser.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")))
+                ? ActivityRole.admin : ActivityRole.staff;
+        Long userId = currentUser != null ? currentUser.getId() : null;
+        userTrackingService.logActivityAsync(
+                userId, null, "127.0.0.1", "Admin Panel", role,
+                "RESOLVE_DELIVERY_ISSUE", id,
+                java.util.Map.of("orderCode", response.getOrderCode() != null ? response.getOrderCode() : "",
+                                 "action", action,
+                                 "adminNote", adminNote != null ? adminNote : "")
+        );
+        return ResponseEntity.ok(ApiResponse.success("Đã xử lý khiếu nại giao hàng thành công!", response));
     }
 }

@@ -14,20 +14,23 @@ import {
   Check,
   Printer,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  AlertTriangle
 } from 'lucide-react';
 
 import WriteReviewModal from '../../components/common/WriteReviewModal';
 import CancelOrderModal from '../../components/common/CancelOrderModal';
+import DeliveryIssueModal from '../../components/common/DeliveryIssueModal';
 import orderService from '../../services/orderService';
 
 export default function OrderDetailPage() {
   const { orderCode } = useParams();
 
-  // State cho Modal Viết đánh giá & Hủy đơn
+  // State cho Modal Viết đánh giá, Hủy đơn & Báo chưa nhận hàng
   const [reviewModalBook, setReviewModalBook] = useState(null);
   const [reviewedBooks, setReviewedBooks] = useState({});
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [isIssueModalOpen, setIsIssueModalOpen] = useState(false);
   const [order, setOrder] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -87,6 +90,9 @@ export default function OrderDetailPage() {
           shippingAddress: data.shipping_address || data.shippingAddress || '',
           customerNotes: data.customer_notes || data.customerNotes || data.notes || '',
           cancelledReason: data.cancelled_reason || data.cancelledReason || '',
+          deliveryIssueReported: Boolean(data.delivery_issue_reported ?? data.deliveryIssueReported),
+          deliveryIssueReason: data.delivery_issue_reason || data.deliveryIssueReason || '',
+          adminDeliveryNote: data.admin_delivery_note || data.adminDeliveryNote || '',
           subtotal: Number(data.subtotal ?? data.total_amount ?? data.totalAmount ?? 0),
           shippingFee: Number(data.shipping_fee ?? data.shippingFee ?? 0),
           discountAmount: Number(data.discount_amount ?? data.discountAmount ?? 0),
@@ -219,6 +225,70 @@ export default function OrderDetailPage() {
           ))}
         </div>
       </div>
+
+      {/* KHỐI XÁC NHẬN ĐÃ NHẬN HÀNG HOẶC BÁO CHƯA NHẬN ĐƯỢC HÀNG KHI ĐƠN ĐANG GIAO */}
+      {order.orderStatus === 'shipping' && (
+        <div className="p-5 rounded-2xl border-2 border-sky-200 bg-sky-50/40 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                <Truck className="w-4 h-4 text-sky-600" />
+                Xác Nhận Tình Trạng Giao Hàng
+              </h3>
+              <p className="text-xs text-slate-600">
+                Vui lòng bấm <strong>"Đã nhận được hàng"</strong> sau khi kiểm tra sách. Nếu bạn không thao tác, đơn hàng sẽ tự động chuyển sang Hoàn thành sau <strong>7 ngày</strong>.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.confirm(`Xác nhận bạn đã nhận được đầy đủ sách của đơn hàng ${order.orderCode}?`)) return;
+                  try {
+                    await orderService.confirmReceived(order.id || order.orderCode);
+                    alert(`Cảm ơn bạn! Đơn hàng ${order.orderCode} đã chuyển sang trạng thái Hoàn thành.`);
+                    await loadOrderDetail();
+                  } catch (err) {
+                    alert('Lỗi xác nhận nhận hàng: ' + (err?.response?.data?.message || err?.message));
+                  }
+                }}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Đã nhận được hàng</span>
+              </button>
+
+              {!order.deliveryIssueReported && (
+                <button
+                  type="button"
+                  onClick={() => setIsIssueModalOpen(true)}
+                  className="px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                  <span>Chưa nhận được hàng</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {order.deliveryIssueReported && (
+            <div className="p-3.5 rounded-xl bg-amber-100/80 border border-amber-300 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Bạn đã gửi thông báo Chưa nhận được hàng (Tạm dừng tự động hoàn tất 7 ngày)</p>
+                <p className="text-[11px] mt-0.5">Nội dung phản hồi: {order.deliveryIssueReason}</p>
+              </div>
+            </div>
+          )}
+
+          {order.adminDeliveryNote && (
+            <div className="p-3.5 rounded-xl bg-white border border-sky-200 text-xs text-sky-900">
+              <strong>Phản hồi từ BookStore:</strong> {order.adminDeliveryNote}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* THÔNG TIN NHẬN HÀNG VÀ THANH TOÁN */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
@@ -356,6 +426,23 @@ export default function OrderDetailPage() {
             ...prev,
             [res.bookId || reviewModalBook?.bookId || reviewModalBook?.id]: true,
           }));
+        }}
+      />
+
+      {/* MODAL BÁO CHƯA NHẬN ĐƯỢC HÀNG */}
+      <DeliveryIssueModal
+        isOpen={isIssueModalOpen}
+        onClose={() => setIsIssueModalOpen(false)}
+        order={order}
+        onSubmitIssue={async (ord, reason) => {
+          try {
+            await orderService.reportDeliveryIssue(ord.id || ord.orderCode, reason);
+            setIsIssueModalOpen(false);
+            alert(`Đã gửi phản hồi chưa nhận được hàng cho đơn ${ord.orderCode}!`);
+            await loadOrderDetail();
+          } catch (err) {
+            alert('Không thể gửi phản hồi: ' + (err?.response?.data?.message || err?.message));
+          }
         }}
       />
 

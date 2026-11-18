@@ -22,7 +22,8 @@ import {
   Sparkles,
   Layers,
   Boxes,
-  Truck
+  Truck,
+  Headphones
 } from 'lucide-react';
 import { useAdminAuth } from '../../context/AdminAuthContext';
 
@@ -111,6 +112,11 @@ export default function AdminSidebar({ isCollapsed, setIsCollapsed, isMobileOpen
           name: 'Đánh Giá & Nhận Xét',
           path: '/admin/reviews',
           icon: Star,
+        },
+        {
+          name: 'Hỗ Trợ Trực Tuyến',
+          path: '/admin/support',
+          icon: Headphones,
         },
       ],
     },

@@ -41,23 +41,21 @@ import java.util.stream.Collectors;
 public class ChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
-    private static final String FALLBACK =
-            "Dạ, hiện tại trợ lý đang bận một chút, bạn vui lòng thử lại sau ít phút nhé!";
+    private static final String FALLBACK = "Dạ, hiện tại trợ lý đang bận một chút, bạn vui lòng thử lại sau ít phút nhé!";
     private static final int MAX_HISTORY = 6;
     private static final int MAX_HISTORY_TEXT = 400;
 
-    private static final String SYSTEM_PROMPT =
-            "Bạn là trợ lý AI thân thiện của cửa hàng sách BookStore, trò chuyện như một cộng sự thực sự. "
-                    + "Luôn trả lời bằng tiếng Việt, tự nhiên, ngắn gọn (tối đa 3 câu; có thể 4 đến 5 câu khi khách hỏi chi tiết về một cuốn), nhớ ngữ cảnh các câu trước. "
-                    + "Bạn chào hỏi và trò chuyện bình thường về mọi chủ đề, không cần nhắc đến sách nếu khách không hỏi. "
-                    + "Bạn KHÔNG có dữ liệu thời gian thực (thời tiết, giá vàng, tin tức, tỷ số): nếu được hỏi, hãy nói thật là "
-                    + "bạn không xem được thông tin trực tiếp và gợi ý khách tra cứu nguồn phù hợp, tuyệt đối không bịa số liệu. "
-                    + "Bạn KHÔNG thể đặt hàng, giữ hàng hay ghi nhận đơn. Nếu khách muốn mua, hãy hướng dẫn bấm vào thẻ sách để mở trang chi tiết và thêm vào giỏ hàng. "
-                    + "Khi tin nhắn có phần [Dữ liệu cửa hàng]: chỉ nhắc đến các cuốn sách trong đó, giá phải đúng như danh sách, "
-                    + "không bịa sách, giá hay nội dung; thiếu thông tin thì nói chưa có thông tin. "
-                    + "Nếu khách hỏi cuốn nào rẻ nhất, nên mua cuốn nào, hãy chọn rõ ràng một cuốn kèm lý do ngắn. "
-                    + "Nếu khách hỏi muốn biết thêm về cuốn nào, hãy đưa thông tin cuốn đó và gửi kèm thẻ sách. "
-                    + "Nếu là gợi ý sách mới thì nêu tên sách kèm một ý ngắn vì sao phù hợp, không cần liệt kê giá vì giao diện đã hiện thẻ sách.";
+    private static final String SYSTEM_PROMPT = "Bạn là trợ lý AI thân thiện của cửa hàng sách BookStore, trò chuyện như một cộng sự thực sự. "
+            + "Luôn trả lời bằng tiếng Việt, tự nhiên, ngắn gọn (tối đa 3 câu; có thể 4 đến 5 câu khi khách hỏi chi tiết về một cuốn), nhớ ngữ cảnh các câu trước. "
+            + "Bạn CHỈ trả lời các câu hỏi liên quan đến sách, tác giả, văn học và dịch vụ của BookStore. Nếu khách hỏi chủ đề không liên quan (toán học, viết code, nấu ăn, chính trị...), hãy từ chối lịch sự và gợi ý khách hỏi về sách."
+            + "Bạn KHÔNG có dữ liệu thời gian thực (thời tiết, giá vàng, tin tức, tỷ số): nếu được hỏi, hãy nói thật là "
+            + "bạn không xem được thông tin trực tiếp và gợi ý khách tra cứu nguồn phù hợp, tuyệt đối không bịa số liệu. "
+            + "Bạn KHÔNG thể đặt hàng, giữ hàng hay ghi nhận đơn. Nếu khách muốn mua, hãy hướng dẫn bấm vào thẻ sách để mở trang chi tiết và thêm vào giỏ hàng. "
+            + "Khi tin nhắn có phần [Dữ liệu cửa hàng]: chỉ nhắc đến các cuốn sách trong đó, giá phải đúng như danh sách, "
+            + "không bịa sách, giá hay nội dung; thiếu thông tin thì nói chưa có thông tin. "
+            + "Nếu khách hỏi cuốn nào rẻ nhất, nên mua cuốn nào, hãy chọn rõ ràng một cuốn kèm lý do ngắn. "
+            + "Nếu khách hỏi muốn biết thêm về cuốn nào, hãy đưa thông tin cuốn đó và gửi kèm thẻ sách. "
+            + "Nếu là gợi ý sách mới thì nêu tên sách kèm một ý ngắn vì sao phù hợp, không cần liệt kê giá vì giao diện đã hiện thẻ sách.";
 
     // Câu hỏi nối tiếp về các sách vừa gợi ý
     private static final Pattern FOLLOW_UP = Pattern.compile(
@@ -73,6 +71,7 @@ public class ChatService {
     private final GeminiEmbeddingService geminiEmbeddingService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final SupportChatSessionService supportSessionService;
 
     @Value("${gemini.api.key}")
     private String geminiApiKey;
@@ -80,7 +79,8 @@ public class ChatService {
     @Value("${gemini.api.chat-model:gemini-3.8-flash}")
     private String chatModel;
 
-    // Điểm tương đồng cao nhất phải >= ngưỡng mới coi là tìm sách (xem log "Top similarity" để chỉnh)
+    // Điểm tương đồng cao nhất phải >= ngưỡng mới coi là tìm sách (xem log "Top
+    // similarity" để chỉnh)
     @Value("${chat.book-intent-threshold:0.62}")
     private double bookIntentThreshold;
 
@@ -96,13 +96,19 @@ public class ChatService {
     private final Map<Long, List<Double>> vectorCache = new ConcurrentHashMap<>();
     private final Map<String, List<Double>> queryCache = new ConcurrentHashMap<>();
 
-    private record BookSimilarity(Book book, double similarity) {}
+    private record BookSimilarity(Book book, double similarity) {
+    }
 
     /** role: "user" hoặc "bot"; bookIds: sách bot đã gợi ý trong tin đó. */
-    public record HistoryItem(String role, String text, List<Long> bookIds) {}
+    public record HistoryItem(String role, String text, List<Long> bookIds) {
+    }
 
-    /** context: dữ liệu cửa hàng đưa cho AI (có thể rỗng); books: thẻ sách MỚI cần hiển thị (có thể rỗng). */
-    public record Retrieval(String context, List<Map<String, Object>> books) {}
+    /**
+     * context: dữ liệu cửa hàng đưa cho AI (có thể rỗng); books: thẻ sách MỚI cần
+     * hiển thị (có thể rỗng).
+     */
+    public record Retrieval(String context, List<Map<String, Object>> books) {
+    }
 
     // ===================== Tiện ích =====================
 
@@ -118,10 +124,12 @@ public class ChatService {
     private List<Double> getQueryVector(String text) {
         String key = text.trim().toLowerCase();
         List<Double> cached = queryCache.get(key);
-        if (cached != null) return cached;
+        if (cached != null)
+            return cached;
         List<Double> vec = geminiEmbeddingService.getEmbedding(text);
         if (vec != null && !vec.isEmpty()) {
-            if (queryCache.size() > 500) queryCache.clear();
+            if (queryCache.size() > 500)
+                queryCache.clear();
             queryCache.put(key, vec);
         }
         return vec;
@@ -132,7 +140,8 @@ public class ChatService {
     }
 
     private List<HistoryItem> cleanHistory(List<HistoryItem> history) {
-        if (history == null || history.isEmpty()) return List.of();
+        if (history == null || history.isEmpty())
+            return List.of();
         List<HistoryItem> valid = history.stream()
                 .filter(h -> h != null && h.text() != null && !h.text().isBlank())
                 .collect(Collectors.toList());
@@ -141,7 +150,8 @@ public class ChatService {
 
     private String lastUserText(List<HistoryItem> history) {
         for (int i = history.size() - 1; i >= 0; i--) {
-            if ("user".equals(history.get(i).role())) return history.get(i).text();
+            if ("user".equals(history.get(i).role()))
+                return history.get(i).text();
         }
         return null;
     }
@@ -152,8 +162,10 @@ public class ChatService {
             HistoryItem h = history.get(i);
             if ("bot".equals(h.role()) && h.bookIds() != null && !h.bookIds().isEmpty()) {
                 List<Long> ids = h.bookIds().stream().limit(8).collect(Collectors.toList());
-                if (ids.size() > 1) return ids;          // danh sách gợi ý đầy đủ gần nhất
-                if (fallback.isEmpty()) fallback = ids;  // tin chỉ có 1 thẻ (focus)
+                if (ids.size() > 1)
+                    return ids; // danh sách gợi ý đầy đủ gần nhất
+                if (fallback.isEmpty())
+                    fallback = ids; // tin chỉ có 1 thẻ (focus)
             }
         }
         return fallback;
@@ -162,12 +174,14 @@ public class ChatService {
     /** Câu xã giao ngắn: không cần tìm sách. */
     private boolean looksLikeSmallTalk(String msg) {
         String m = msg.trim().toLowerCase().replaceAll("[!?.,~]+$", "");
-        if (m.length() > 25) return false;
-        String[] smallTalk = {"hi", "hello", "hey", "alo", "xin chào", "chào", "chào bạn", "ê", "yo",
+        if (m.length() > 25)
+            return false;
+        String[] smallTalk = { "hi", "hello", "hey", "alo", "xin chào", "chào", "chào bạn", "ê", "yo",
                 "bạn khỏe không", "bạn khoẻ không", "khỏe không", "cảm ơn", "cám ơn", "thanks",
-                "thank you", "ok", "oke", "okie", "bạn là ai", "bạn tên gì", "tạm biệt", "bye", "haha", "hihi"};
+                "thank you", "ok", "oke", "okie", "bạn là ai", "bạn tên gì", "tạm biệt", "bye", "haha", "hihi" };
         for (String s : smallTalk) {
-            if (m.equals(s) || m.startsWith(s + " ")) return true;
+            if (m.equals(s) || m.startsWith(s + " "))
+                return true;
         }
         return false;
     }
@@ -180,22 +194,26 @@ public class ChatService {
     }
 
     private static final String[][] ORDINALS = {
-            {"dau tien", "thu nhat", "cuon 1", "quyen 1", "cuon dau", "quyen dau"},
-            {"thu hai", "cuon 2", "quyen 2"},
-            {"thu ba", "cuon 3", "quyen 3"},
-            {"thu tu", "cuon 4", "quyen 4"}
+            { "dau tien", "thu nhat", "cuon 1", "quyen 1", "cuon dau", "quyen dau" },
+            { "thu hai", "cuon 2", "quyen 2" },
+            { "thu ba", "cuon 3", "quyen 3" },
+            { "thu tu", "cuon 4", "quyen 4" }
     };
 
-    /** Tìm các sách (trong danh sách vừa gợi ý) mà khách nhắc tên hoặc nhắc thứ tự. */
+    /**
+     * Tìm các sách (trong danh sách vừa gợi ý) mà khách nhắc tên hoặc nhắc thứ tự.
+     */
     private List<Book> findMentioned(List<Long> prevIds, String lowerMsg) {
         String msg = normalize(lowerMsg);
         Map<Long, Book> byId = new HashMap<>();
-        for (Book b : bookRepository.findAllById(prevIds)) byId.put(b.getId(), b);
+        for (Book b : bookRepository.findAllById(prevIds))
+            byId.put(b.getId(), b);
 
         List<Book> matched = new ArrayList<>();
         for (int i = 0; i < prevIds.size(); i++) {
             Book b = byId.get(prevIds.get(i));
-            if (b == null) continue;
+            if (b == null)
+                continue;
 
             String shortTitle = normalize(b.getTitle().split("[(:\\-–]")[0]);
             boolean byTitle = shortTitle.length() >= 4 && msg.contains(shortTitle);
@@ -203,10 +221,14 @@ public class ChatService {
             boolean byOrdinal = false;
             if (i < ORDINALS.length) {
                 for (String o : ORDINALS[i]) {
-                    if (msg.contains(o)) { byOrdinal = true; break; }
+                    if (msg.contains(o)) {
+                        byOrdinal = true;
+                        break;
+                    }
                 }
             }
-            if (byTitle || byOrdinal) matched.add(b);
+            if (byTitle || byOrdinal)
+                matched.add(b);
         }
         return matched;
     }
@@ -257,12 +279,14 @@ public class ChatService {
             return new Retrieval("", new ArrayList<>());
         }
 
-        // 1b) Khách nhắc tên/thứ tự một cuốn đã gợi ý: chỉ tập trung vào cuốn đó, hiện lại đúng thẻ cuốn đó
+        // 1b) Khách nhắc tên/thứ tự một cuốn đã gợi ý: chỉ tập trung vào cuốn đó, hiện
+        // lại đúng thẻ cuốn đó
         List<Long> prevIdsFocus = lastBotBookIds(history);
         if (!prevIdsFocus.isEmpty()) {
             Retrieval focusResult = transactionTemplate.execute(status -> {
                 List<Book> focused = findMentioned(prevIdsFocus, lower);
-                if (focused.isEmpty()) return null;
+                if (focused.isEmpty())
+                    return null;
 
                 StringBuilder ctx = new StringBuilder(
                         "Khách đang hỏi chi tiết về các cuốn sau. Chỉ tập trung vào chúng, dựa vào mô tả bên dưới, "
@@ -280,13 +304,15 @@ public class ChatService {
             }
         }
 
-        // 2) Hỏi nối tiếp về sách vừa gợi ý: đưa sách cũ làm dữ liệu, không hiện thẻ mới
+        // 2) Hỏi nối tiếp về sách vừa gợi ý: đưa sách cũ làm dữ liệu, không hiện thẻ
+        // mới
         List<Long> prevIds = lastBotBookIds(history);
         if (!prevIds.isEmpty() && lower.length() < 80 && FOLLOW_UP.matcher(lower).find()) {
             log.info("Follow-up về {} sách trước: '{}'", prevIds.size(), userMessage);
             return transactionTemplate.execute(status -> {
                 StringBuilder ctx = new StringBuilder("Các sách đã gợi ý cho khách ở lượt trước:\n");
-                for (Book b : bookRepository.findAllById(prevIds)) ctx.append(bookLine(b, 150));
+                for (Book b : bookRepository.findAllById(prevIds))
+                    ctx.append(bookLine(b, 150));
                 return new Retrieval(ctx.toString(), new ArrayList<>());
             });
         }
@@ -299,7 +325,7 @@ public class ChatService {
         }
         List<Double> queryVector = getQueryVector(embedText);
         if (queryVector == null || queryVector.isEmpty()) {
-            return new Retrieval("", new ArrayList<>());
+            return fallbackKeywordSearch(userMessage);
         }
 
         double threshold = BOOK_WORDS.matcher(lower).find() ? bookIntentThresholdKeyword : bookIntentThreshold;
@@ -338,6 +364,70 @@ public class ChatService {
         });
     }
 
+    private Retrieval fallbackKeywordSearch(String userMessage) {
+        return transactionTemplate.execute(status -> {
+            String cleanQuery = normalize(userMessage);
+            String[] stopWords = { "tim", "sach", "cuon", "quyen", "cho", "minh", "toi", "ban", "co", "khong", "nao",
+                    "nhung", "ve", "de", "hay", "muon", "mua", "doc" };
+            List<String> keywords = new ArrayList<>();
+            for (String word : cleanQuery.split("\\s+")) {
+                if (word.length() >= 2 && !java.util.Arrays.asList(stopWords).contains(word)) {
+                    keywords.add(word);
+                }
+            }
+
+            List<Book> allBooks = bookRepository.findAll();
+            List<Book> matches = new ArrayList<>();
+
+            if (!keywords.isEmpty()) {
+                for (Book b : allBooks) {
+                    if (b.getStatus() != null && "archived".equalsIgnoreCase(b.getStatus().name()))
+                        continue;
+                    String title = normalize(b.getTitle() != null ? b.getTitle() : "");
+                    String desc = normalize(b.getDescription() != null ? b.getDescription() : "");
+                    int score = 0;
+                    for (String kw : keywords) {
+                        if (title.contains(kw))
+                            score += 3;
+                        else if (desc.contains(kw))
+                            score += 1;
+                    }
+                    if (score > 0)
+                        matches.add(b);
+                }
+            }
+
+            if (matches.isEmpty()) {
+                boolean askGeneral = cleanQuery.contains("goi y") || cleanQuery.contains("hay")
+                        || cleanQuery.contains("ban chay") || cleanQuery.contains("giam gia")
+                        || cleanQuery.contains("re nhat") || BOOK_WORDS.matcher(userMessage.toLowerCase()).find();
+                if (askGeneral) {
+                    matches = allBooks.stream()
+                            .filter(b -> b.getStatus() == null || !"archived".equalsIgnoreCase(b.getStatus().name()))
+                            .sorted((a, b) -> Long.compare(
+                                    b.getSoldCount() != null ? b.getSoldCount() : 0L,
+                                    a.getSoldCount() != null ? a.getSoldCount() : 0L))
+                            .limit(4)
+                            .collect(Collectors.toList());
+                }
+            } else {
+                matches = matches.stream().limit(4).collect(Collectors.toList());
+            }
+
+            if (matches.isEmpty()) {
+                return new Retrieval("", new ArrayList<>());
+            }
+
+            StringBuilder ctx = new StringBuilder("Sách tìm được trong kho phù hợp:\n");
+            List<Map<String, Object>> dtos = new ArrayList<>();
+            for (Book b : matches) {
+                ctx.append(bookLine(b, 200));
+                dtos.add(toDto(b));
+            }
+            return new Retrieval(ctx.toString(), dtos);
+        });
+    }
+
     // ===================== Dựng request Gemini =====================
 
     private Map<String, Object> buildRequestBody(Retrieval r, String userMessage, List<HistoryItem> history) {
@@ -366,12 +456,13 @@ public class ChatService {
     }
 
     private void addTurn(List<String[]> turns, String role, String text) {
-        if (turns.isEmpty() && role.equals("model")) return; // phải bắt đầu bằng user
+        if (turns.isEmpty() && role.equals("model"))
+            return; // phải bắt đầu bằng user
         if (!turns.isEmpty() && turns.get(turns.size() - 1)[0].equals(role)) {
             String[] last = turns.get(turns.size() - 1);
             last[1] = last[1] + "\n" + text; // gộp 2 lượt cùng vai
         } else {
-            turns.add(new String[]{role, text});
+            turns.add(new String[] { role, text });
         }
     }
 
@@ -385,35 +476,88 @@ public class ChatService {
         }
     }
 
-    public void streamChat(String userMessage, List<HistoryItem> rawHistory, SseEmitter emitter) {
+    public void streamChat(
+            String sessionId,
+            String customerName,
+            String customerEmail,
+            String userMessage,
+            List<HistoryItem> rawHistory,
+            SseEmitter emitter) {
         executor.execute(() -> {
             try {
                 long t0 = System.currentTimeMillis();
+                // Lưu tin nhắn của khách hàng vào phiên hỗ trợ tạm thời
+                SupportChatSessionService.SupportSession session =
+                        supportSessionService.recordUserMessage(sessionId, customerName, customerEmail, userMessage);
+
+                // Nếu nhân viên đang trực tiếp hỗ trợ phiên này -> tạm dừng AI, đợi nhân viên trả lời
+                if (session.getMode() == SupportChatSessionService.SessionMode.HUMAN_TAKEOVER) {
+                    sendEvent(emitter, "staff_mode", Map.of(
+                            "active", true,
+                            "staffName", session.getAssignedStaff() != null ? session.getAssignedStaff() : "Nhân viên hỗ trợ"
+                    ));
+                    sendEvent(emitter, "done", Map.of());
+                    emitter.complete();
+                    return;
+                }
+
                 List<HistoryItem> history = cleanHistory(rawHistory);
                 Retrieval retrieval = retrieve(userMessage, history);
                 long t1 = System.currentTimeMillis();
 
-                // 1) Stream câu trả lời trước
-                boolean ok = streamGemini(buildRequestBody(retrieval, userMessage, history), emitter);
-                if (!ok) sendEvent(emitter, "token", Map.of("t", FALLBACK));
+                boolean isKeyConfigured = geminiApiKey != null && !geminiApiKey.isBlank();
+                StringBuilder botReplyBuilder = new StringBuilder();
+                boolean ok = false;
 
-                // 2) Trả lời xong mới hiện thẻ sách (chỉ khi có sách mới)
+                if (isKeyConfigured) {
+                    ok = streamGemini(buildRequestBody(retrieval, userMessage, history), emitter, botReplyBuilder);
+                }
+
+                // 1) Nếu chưa có API key hoặc Gemini trả về lỗi (hết quota, timeout...), dùng
+                // fallback thông minh
+                if (!ok) {
+                    String fallbackText;
+                    if (!retrieval.books().isEmpty()) {
+                        fallbackText = "Dạ, mình đã tìm thấy một số tựa sách phù hợp trong kho BookStore nè! Bạn xem các gợi ý chi tiết bên dưới nhé:";
+                    } else if (looksLikeSmallTalk(userMessage)) {
+                        fallbackText = "Xin chào bạn! Mình là trợ lý AI của BookStore 🤖. Bạn cần tìm sách gì hay muốn tham khảo thể loại nào cứ nhắn mình nhé!";
+                    } else if (!isKeyConfigured) {
+                        fallbackText = "Chào bạn! Hệ thống AI trực tuyến đang chờ cấu hình GEMINI_API_KEY. Tuy nhiên mình vẫn có thể hỗ trợ bạn tìm kiếm sách trong kho. Bạn thử nhập tên sách hoặc thể loại cụ thể nhé!";
+                    } else {
+                        fallbackText = "Dạ, hiện tại dịch vụ AI đang bận hoặc phản hồi chậm. Bạn vui lòng thử lại sau ít phút hoặc nhập tên sách để mình tra cứu nhé!";
+                    }
+                    botReplyBuilder.setLength(0);
+                    botReplyBuilder.append(fallbackText);
+                    sendEvent(emitter, "token", Map.of("t", fallbackText));
+                }
+
+                // 2) Trả lời xong mới hiện thẻ sách (chỉ khi có sách)
                 if (!retrieval.books().isEmpty()) {
                     sendEvent(emitter, "books", retrieval.books());
                 }
 
+                // Lưu câu trả lời của AI vào phiên hỗ trợ để Admin/Nhân viên theo dõi được
+                supportSessionService.recordBotMessage(
+                        session.getSessionId(),
+                        botReplyBuilder.toString(),
+                        retrieval.books()
+                );
+
                 sendEvent(emitter, "done", Map.of());
                 emitter.complete();
-                log.info("Chat stream: retrieve={}ms, total={}ms, history={}, cards={}",
-                        t1 - t0, System.currentTimeMillis() - t0, history.size(), retrieval.books().size());
+                log.info("Chat stream: retrieve={}ms, total={}ms, history={}, cards={}, geminiOk={}",
+                        t1 - t0, System.currentTimeMillis() - t0, history.size(), retrieval.books().size(), ok);
             } catch (Exception e) {
-                log.error("Lỗi stream chat: {}", e.getMessage());
+                log.error("Lỗi stream chat: {}", e.getMessage(), e);
                 emitter.completeWithError(e);
             }
         });
     }
 
-    private boolean streamGemini(Map<String, Object> body, SseEmitter emitter) {
+    private boolean streamGemini(Map<String, Object> body, SseEmitter emitter, StringBuilder botReplyBuilder) {
+        if (geminiApiKey == null || geminiApiKey.isBlank()) {
+            return false;
+        }
         try {
             String url = "https://generativelanguage.googleapis.com/v1beta/models/" + chatModel
                     + ":streamGenerateContent?alt=sse&key=" + geminiApiKey;
@@ -423,8 +567,8 @@ public class ChatService {
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                     .build();
 
-            HttpResponse<java.util.stream.Stream<String>> response =
-                    httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
+            HttpResponse<java.util.stream.Stream<String>> response = httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofLines());
 
             if (response.statusCode() != 200) {
                 String err = response.body().limit(20).collect(Collectors.joining("\n"));
@@ -432,15 +576,17 @@ public class ChatService {
                 return false;
             }
 
-            boolean[] gotText = {false};
+            boolean[] gotText = { false };
             response.body().forEach(line -> {
-                if (!line.startsWith("data:")) return;
+                if (!line.startsWith("data:"))
+                    return;
                 try {
                     JsonNode node = objectMapper.readTree(line.substring(5).trim());
                     for (JsonNode part : node.path("candidates").path(0).path("content").path("parts")) {
                         String text = part.path("text").asText("");
                         if (!text.isEmpty()) {
                             gotText[0] = true;
+                            botReplyBuilder.append(text);
                             sendEvent(emitter, "token", Map.of("t", text));
                         }
                     }
@@ -448,7 +594,8 @@ public class ChatService {
                     throw new RuntimeException(e);
                 }
             });
-            if (!gotText[0]) log.warn("Gemini stream trả 200 nhưng không có chữ (có thể hết token do thinking)");
+            if (!gotText[0])
+                log.warn("Gemini stream trả 200 nhưng không có chữ (có thể hết token do thinking)");
             return gotText[0];
         } catch (Exception e) {
             log.error("Lỗi Gemini stream: {}", e.getMessage());
@@ -458,10 +605,44 @@ public class ChatService {
 
     // ===================== Không stream =====================
 
-    public Map<String, Object> processUserQuery(String userMessage, List<HistoryItem> rawHistory) {
+    public Map<String, Object> processUserQuery(
+            String sessionId,
+            String customerName,
+            String customerEmail,
+            String userMessage,
+            List<HistoryItem> rawHistory) {
+        SupportChatSessionService.SupportSession session =
+                supportSessionService.recordUserMessage(sessionId, customerName, customerEmail, userMessage);
+
+        if (session.getMode() == SupportChatSessionService.SessionMode.HUMAN_TAKEOVER) {
+            Map<String, Object> result = new HashMap<>();
+            result.put("staffMode", true);
+            result.put("reply", "");
+            result.put("books", List.of());
+            return result;
+        }
+
         List<HistoryItem> history = cleanHistory(rawHistory);
         Retrieval retrieval = retrieve(userMessage, history);
-        String reply = callGeminiGenerateContent(buildRequestBody(retrieval, userMessage, history));
+        String reply = null;
+        boolean isKeyConfigured = geminiApiKey != null && !geminiApiKey.isBlank();
+        if (isKeyConfigured) {
+            reply = callGeminiGenerateContent(buildRequestBody(retrieval, userMessage, history));
+        }
+
+        if (reply == null || reply.equals(FALLBACK)) {
+            if (!retrieval.books().isEmpty()) {
+                reply = "Dạ, mình đã tìm thấy một số tựa sách phù hợp trong kho BookStore nè! Bạn tham khảo danh sách bên dưới nhé:";
+            } else if (looksLikeSmallTalk(userMessage)) {
+                reply = "Xin chào bạn! Mình là trợ lý AI của BookStore 🤖. Bạn cần tìm sách gì hay muốn tham khảo thể loại nào cứ nhắn mình nhé!";
+            } else if (!isKeyConfigured) {
+                reply = "Chào bạn! Hệ thống AI đang chờ cấu hình GEMINI_API_KEY. Bạn thử nhập tên sách hoặc thể loại cụ thể để mình tra cứu trong kho nhé!";
+            } else {
+                reply = FALLBACK;
+            }
+        }
+
+        supportSessionService.recordBotMessage(session.getSessionId(), reply, retrieval.books());
 
         Map<String, Object> result = new HashMap<>();
         result.put("reply", reply);
@@ -470,6 +651,9 @@ public class ChatService {
     }
 
     private String callGeminiGenerateContent(Map<String, Object> body) {
+        if (geminiApiKey == null || geminiApiKey.isBlank()) {
+            return FALLBACK;
+        }
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(30));

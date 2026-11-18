@@ -47,6 +47,10 @@ const mapOrderResponse = (o) => ({
   transactions: o.transactions || [],
   customerNotes: o.customerNotes || o.customer_notes || '',
   cancelledReason: o.cancelledReason || o.cancelled_reason || '',
+  deliveryIssueReported: Boolean(o.deliveryIssueReported ?? o.delivery_issue_reported),
+  deliveryIssueReason: o.deliveryIssueReason || o.delivery_issue_reason || '',
+  adminDeliveryNote: o.adminDeliveryNote || o.admin_delivery_note || '',
+  shippedAt: o.shippedAt || o.shipped_at || '',
   createdAt: o.createdAt || o.created_at || new Date().toISOString(),
   updatedAt: o.updatedAt || o.updated_at || new Date().toISOString(),
 });
@@ -228,7 +232,7 @@ export default function OrderListPage() {
     }
   };
 
-  // Đổi trạng thái bước tiếp theo nhanh
+  // Đổi trạng thái bước tiếp theo nhanh (Admin chỉ chuyển tối đa tới shipping)
   const handleAdvanceStatus = (order) => {
     let nextStatus = '';
     switch (order.orderStatus) {
@@ -241,13 +245,31 @@ export default function OrderListPage() {
       case 'processing':
         nextStatus = 'shipping';
         break;
-      case 'shipping':
-        nextStatus = 'completed';
-        break;
       default:
         return;
     }
     handleUpdateOrderStatus(order.orderCode, nextStatus, null);
+  };
+
+  // Xử lý khiếu nại "Chưa nhận được hàng" từ phía Admin
+  const handleResolveDeliveryIssue = async (orderId, orderCode, action, adminNote) => {
+    try {
+      showToast(`Đang xử lý khiếu nại cho đơn [${orderCode}]...`);
+      const res = await adminService.resolveDeliveryIssue(orderId, action, adminNote);
+      const updatedData = res?.data || res;
+      showToast(`Đã xử lý khiếu nại đơn [${orderCode}] thành công!`);
+      await fetchOrders();
+      if (selectedOrderForModal?.orderCode === orderCode && updatedData) {
+        setSelectedOrderForModal((prev) => ({
+          ...prev,
+          ...mapOrderResponse(updatedData),
+          items: prev.items,
+          transactions: prev.transactions,
+        }));
+      }
+    } catch (err) {
+      alert('Lỗi xử lý khiếu nại: ' + (err.response?.data?.message || err.message));
+    }
   };
 
   // 4. XUẤT CSV BÁO CÁO ĐƠN HÀNG
@@ -687,14 +709,20 @@ export default function OrderListPage() {
                           </button>
                         )}
                         {ord.orderStatus === 'shipping' && (
-                          <button
-                            type="button"
-                            onClick={() => handleAdvanceStatus(ord)}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] transition-colors cursor-pointer flex items-center gap-1 mx-auto"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Hoàn tất</span>
-                          </button>
+                          ord.deliveryIssueReported ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDetail(ord)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[10px] transition-colors cursor-pointer flex items-center gap-1 mx-auto animate-pulse"
+                              title={ord.deliveryIssueReason || 'Khách báo chưa nhận được hàng'}
+                            >
+                              <span>⚠️ Khách báo chưa nhận</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-indigo-600 font-semibold block">
+                              ⏳ Chờ khách nhận (7 ngày)
+                            </span>
+                          )
                         )}
                         {ord.orderStatus === 'completed' && (
                           <span className="text-[10px] text-slate-400 font-semibold">Đã hoàn thành</span>
@@ -835,6 +863,7 @@ export default function OrderListPage() {
         onClose={() => setSelectedOrderForModal(null)}
         order={selectedOrderForModal}
         onUpdateOrderStatus={handleUpdateOrderStatus}
+        onResolveDeliveryIssue={handleResolveDeliveryIssue}
       />
     </div>
   );

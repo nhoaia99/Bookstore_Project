@@ -11,10 +11,12 @@ import {
   CheckCircle2,
   XCircle,
   ShoppingBag,
-  Loader2
+  Loader2,
+  AlertTriangle
 } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import CancelOrderModal from '../../components/common/CancelOrderModal';
+import DeliveryIssueModal from '../../components/common/DeliveryIssueModal';
 import orderService from '../../services/orderService';
 
 export default function OrderHistoryPage() {
@@ -24,6 +26,7 @@ export default function OrderHistoryPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [orders, setOrders] = useState([]);
   const [cancelModalOrder, setCancelModalOrder] = useState(null);
+  const [issueModalOrder, setIssueModalOrder] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchMyOrders = async () => {
@@ -40,6 +43,9 @@ export default function OrderHistoryPage() {
           const totalAmount = Number(o.total_amount ?? o.totalAmount ?? 0);
           const totalItems = Number(o.total_items ?? o.totalItems ?? 1);
           const createdAt = o.created_at || o.createdAt || '';
+          const deliveryIssueReported = Boolean(o.delivery_issue_reported ?? o.deliveryIssueReported);
+          const deliveryIssueReason = o.delivery_issue_reason || o.deliveryIssueReason || '';
+          const adminDeliveryNote = o.admin_delivery_note || o.adminDeliveryNote || '';
 
           return {
             id: o.id,
@@ -51,6 +57,9 @@ export default function OrderHistoryPage() {
             totalAmount,
             totalItems,
             createdAt,
+            deliveryIssueReported,
+            deliveryIssueReason,
+            adminDeliveryNote,
             items:
               o.items && o.items.length > 0
                 ? o.items.map((it) => ({
@@ -278,6 +287,23 @@ export default function OrderHistoryPage() {
                 ))}
               </div>
 
+              {/* Thông báo khiếu nại giao hàng hoặc phản hồi từ Shop */}
+              {order.orderStatus === 'shipping' && order.deliveryIssueReported && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">Đang chờ Shop kiểm tra khiếu nại giao hàng (Đã tạm dừng tự hoàn tất 7 ngày)</p>
+                    <p className="text-[11px] text-amber-700 mt-0.5">Lý do đã gửi: {order.deliveryIssueReason}</p>
+                  </div>
+                </div>
+              )}
+
+              {order.adminDeliveryNote && (
+                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900">
+                  <strong>Phản hồi từ BookStore:</strong> {order.adminDeliveryNote}
+                </div>
+              )}
+
               {/* Footer của thẻ đơn hàng: Tổng tiền & Nút thao tác */}
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
@@ -286,7 +312,7 @@ export default function OrderHistoryPage() {
                   <span className="text-slate-400 ml-2">({order.paymentStatus === 'paid' ? 'Đã thanh toán' : 'Chưa thanh toán'})</span>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className="text-right mr-2">
                     <span className="text-[11px] text-slate-400 block">Tổng tiền:</span>
                     <span className="text-base font-black text-rose-600">
@@ -303,6 +329,40 @@ export default function OrderHistoryPage() {
                       Hủy đơn
                     </button>
                   )}
+
+                  {order.orderStatus === 'shipping' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Xác nhận bạn đã nhận được đầy đủ sách của đơn hàng ${order.orderCode}?`)) return;
+                          try {
+                            await orderService.confirmReceived(order.id || order.orderCode);
+                            alert(`Cảm ơn bạn! Đơn hàng ${order.orderCode} đã chuyển sang trạng thái Hoàn thành.`);
+                            await fetchMyOrders();
+                          } catch (err) {
+                            alert('Lỗi xác nhận nhận hàng: ' + (err.response?.data?.message || err.message));
+                          }
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Đã nhận được hàng</span>
+                      </button>
+
+                      {!order.deliveryIssueReported && (
+                        <button
+                          type="button"
+                          onClick={() => setIssueModalOrder(order)}
+                          className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Chưa nhận được hàng</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+
                   <Link
                     to={`/account/orders/${order.orderCode}`}
                     className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold transition-colors flex items-center gap-1.5"
@@ -333,6 +393,23 @@ export default function OrderHistoryPage() {
           <p className="text-xs text-slate-400">Bạn chưa có đơn hàng nào trong mục này</p>
         </div>
       )}
+
+      {/* POPUP BÁO CHƯA NHẬN ĐƯỢC HÀNG */}
+      <DeliveryIssueModal
+        isOpen={!!issueModalOrder}
+        onClose={() => setIssueModalOrder(null)}
+        order={issueModalOrder}
+        onSubmitIssue={async (ord, reason) => {
+          try {
+            await orderService.reportDeliveryIssue(ord.id || ord.orderCode, reason);
+            setIssueModalOrder(null);
+            alert(`Đã gửi phản hồi chưa nhận được hàng cho đơn ${ord.orderCode}. Shop sẽ kiểm tra với đơn vị vận chuyển ngay!`);
+            await fetchMyOrders();
+          } catch (err) {
+            alert('Không thể gửi phản hồi: ' + (err.response?.data?.message || err.message));
+          }
+        }}
+      />
 
       {/* POPUP HỦY ĐƠN HÀNG */}
       <CancelOrderModal

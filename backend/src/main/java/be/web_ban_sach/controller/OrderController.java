@@ -119,6 +119,51 @@ public class OrderController {
         return ResponseEntity.ok(ApiResponse.success("Hủy đơn hàng thành công!", response));
     }
 
+    public record ReportDeliveryIssueRequest(String reason) {}
+
+    /**
+     * Khách hàng xác nhận "Đã nhận được hàng" khi đơn đang ở trạng thái 'shipping' -> chuyển sang 'completed'.
+     * PUT /api/orders/{id}/confirm-received
+     */
+    @PutMapping("/{id}/confirm-received")
+    public ResponseEntity<ApiResponse<OrderDetailResponse>> confirmOrderReceived(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable String id,
+            HttpServletRequest httpRequest) {
+        OrderDetailResponse response = orderService.confirmOrderReceived(userDetails.getId(), id);
+        userTrackingService.logActivityAsync(
+                userDetails != null ? userDetails.getId() : null, null,
+                httpRequest != null ? httpRequest.getRemoteAddr() : null,
+                httpRequest != null ? httpRequest.getHeader("User-Agent") : null,
+                ActivityRole.customer, "CUSTOMER_CONFIRM_RECEIVED", response.getId(),
+                Map.of("orderCode", response.getOrderCode() != null ? response.getOrderCode() : "")
+        );
+        return ResponseEntity.ok(ApiResponse.success("Cảm ơn bạn đã xác nhận! Đơn hàng đã chuyển sang trạng thái Hoàn thành.", response));
+    }
+
+    /**
+     * Khách hàng báo "Chưa nhận được hàng" khi đơn đang ở trạng thái 'shipping' -> tạm dừng bộ đếm tự hoàn tất 7 ngày.
+     * PUT /api/orders/{id}/report-issue
+     */
+    @PutMapping("/{id}/report-issue")
+    public ResponseEntity<ApiResponse<OrderDetailResponse>> reportDeliveryIssue(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable String id,
+            @RequestBody(required = false) ReportDeliveryIssueRequest request,
+            HttpServletRequest httpRequest) {
+        String reason = request != null ? request.reason() : null;
+        OrderDetailResponse response = orderService.reportDeliveryIssue(userDetails.getId(), id, reason);
+        userTrackingService.logActivityAsync(
+                userDetails != null ? userDetails.getId() : null, null,
+                httpRequest != null ? httpRequest.getRemoteAddr() : null,
+                httpRequest != null ? httpRequest.getHeader("User-Agent") : null,
+                ActivityRole.customer, "CUSTOMER_REPORT_DELIVERY_ISSUE", response.getId(),
+                Map.of("orderCode", response.getOrderCode() != null ? response.getOrderCode() : "",
+                       "reason", response.getDeliveryIssueReason() != null ? response.getDeliveryIssueReason() : "")
+        );
+        return ResponseEntity.ok(ApiResponse.success("Đã gửi phản hồi chưa nhận được hàng. Bộ phận CSKH sẽ kiểm tra với đơn vị vận chuyển ngay!", response));
+    }
+
     /**
      * Tạo lại link thanh toán VNPay cho đơn hàng chưa thanh toán.
      * POST /api/orders/{id}/vnpay-retry

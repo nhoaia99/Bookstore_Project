@@ -81,6 +81,22 @@ public class Order {
     @Column(name = "cancelled_reason", length = 255)
     private String cancelledReason;
 
+    @Column(name = "shipped_at")
+    private LocalDateTime shippedAt;
+
+    @Column(name = "delivery_issue_reported")
+    @Builder.Default
+    private Boolean deliveryIssueReported = false;
+
+    @Column(name = "delivery_issue_reason", length = 255)
+    private String deliveryIssueReason;
+
+    @Column(name = "delivery_issue_reported_at")
+    private LocalDateTime deliveryIssueReportedAt;
+
+    @Column(name = "admin_delivery_note", length = 255)
+    private String adminDeliveryNote;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

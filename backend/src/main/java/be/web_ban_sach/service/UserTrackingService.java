@@ -114,7 +114,7 @@ public class UserTrackingService {
     }
 
     /**
-     * Requirement 6: Tổng hợp dữ liệu sở thích (Implicit Feedback Matrix) của User trong 30 ngày qua
+     * Tổng hợp dữ liệu sở thích (Implicit Feedback Matrix) của User trong 30 ngày qua
      * - VIEW_BOOK: +1 điểm
      * - SEARCH: +2 điểm
      * - PREVIEW_SAMPLE: +3 điểm

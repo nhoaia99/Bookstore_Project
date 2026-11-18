@@ -201,6 +201,14 @@ export const adminService = {
   },
 
   /**
+   * Xử lý khiếu nại giao hàng (CONTINUE_SHIPPING | CANCEL_REFUND | CONFIRM_DELIVERED)
+   */
+  resolveDeliveryIssue: async (id, action, adminNote = '') => {
+    const response = await apiClient.post(`/admin/orders/${id}/resolve-issue`, { action, adminNote });
+    return response.data || response;
+  },
+
+  /**
    * Lấy danh sách đánh giá
    */
   getReviews: async (params = {}) => {

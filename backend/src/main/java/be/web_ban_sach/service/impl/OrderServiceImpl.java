@@ -29,12 +29,14 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.text.SimpleDateFormat;
+import java.time.LocalDateTime;
 import java.util.*;
 
 /**
@@ -422,35 +424,20 @@ public class OrderServiceImpl implements OrderService {
             throw new BadRequestException("Đơn hàng đã ở trạng thái kết thúc (" + currentStatus + "), không thể thay đổi trạng thái!");
         }
 
-        // Nếu chuyển sang CANCELLED: hoàn kho, lượt dùng coupon và ghi nhận hoàn tiền nếu đã từng thanh toán
-        if (newStatus == OrderStatus.cancelled) {
-            if (order.getPaymentStatus() == PaymentStatus.paid) {
-                order.setPaymentStatus(PaymentStatus.refunded);
-            }
-            if (order.getCoupon() != null) {
-                Coupon cp = order.getCoupon();
-                cp.setUsedCount(Math.max(0, (cp.getUsedCount() != null ? cp.getUsedCount() : 1) - 1));
-                couponRepository.save(cp);
-            }
-            if (order.getItems() != null) {
-                for (OrderItem item : order.getItems()) {
-                    Book book = item.getBook();
-                    if (book != null) {
-                        book.setStockQuantity(book.getStockQuantity() + item.getQuantity());
-                        long newSold = Math.max(0, book.getSoldCount() - item.getQuantity());
-                        book.setSoldCount(newSold);
-                        bookRepository.save(book);
-                    }
-                }
-            }
-            order.setCancelledReason(StringUtils.hasText(request.getNote()) ? request.getNote() : "Quản trị viên hủy đơn hàng");
+        // Chặn Admin tự ấn hoàn thành trực tiếp: trạng thái completed phải do khách hàng xác nhận hoặc tự động sau 7 ngày
+        if (newStatus == OrderStatus.completed) {
+            throw new BadRequestException("Admin không thể tự ấn Hoàn thành đơn hàng. Đơn hàng sẽ hoàn thành khi Khách hàng xác nhận 'Đã nhận được hàng' hoặc hệ thống tự động hoàn tất sau 7 ngày giao hàng!");
         }
 
-        // Nếu chuyển sang COMPLETED: nếu giao hàng COD thì tự động cập nhật thanh toán thành PAID
-        if (newStatus == OrderStatus.completed) {
-            if (order.getPaymentMethod() == PaymentMethod.cod && order.getPaymentStatus() == PaymentStatus.unpaid) {
-                order.setPaymentStatus(PaymentStatus.paid);
-            }
+        // Nếu chuyển sang SHIPPING: lưu mốc thời gian bắt đầu giao hàng để tính 7 ngày tự động hoàn tất
+        if (newStatus == OrderStatus.shipping) {
+            order.setShippedAt(LocalDateTime.now());
+            order.setDeliveryIssueReported(false);
+        }
+
+        // Nếu chuyển sang CANCELLED: hoàn kho, lượt dùng coupon và ghi nhận hoàn tiền nếu đã từng thanh toán
+        if (newStatus == OrderStatus.cancelled) {
+            refundAndRestoreStock(order, StringUtils.hasText(request.getNote()) ? request.getNote() : "Quản trị viên hủy đơn hàng");
         }
 
         order.setOrderStatus(newStatus);
@@ -458,5 +445,143 @@ public class OrderServiceImpl implements OrderService {
         log.info("Admin cập nhật trạng thái đơn [{}] từ [{}] sang [{}]", order.getOrderCode(), currentStatus, newStatus);
 
         return OrderDetailResponse.fromEntity(updated);
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailResponse confirmOrderReceived(Long userId, String idOrCode) {
+        Order order = resolveOrderByIdOrCode(idOrCode);
+        if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
+            throw new ForbiddenException("Bạn không có quyền xác nhận đơn hàng này!");
+        }
+        if (order.getOrderStatus() != OrderStatus.shipping) {
+            throw new BadRequestException("Chỉ có thể xác nhận nhận hàng khi đơn đang ở trạng thái Đang giao hàng (shipping)!");
+        }
+
+        order.setOrderStatus(OrderStatus.completed);
+        order.setDeliveryIssueReported(false);
+        if (order.getPaymentMethod() == PaymentMethod.cod && order.getPaymentStatus() == PaymentStatus.unpaid) {
+            order.setPaymentStatus(PaymentStatus.paid);
+        }
+
+        Order updated = orderRepository.save(order);
+        log.info("Khách hàng [{}] đã xác nhận nhận hàng thành công cho đơn [{}]", userId, order.getOrderCode());
+        return OrderDetailResponse.fromEntity(updated);
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailResponse reportDeliveryIssue(Long userId, String idOrCode, String reason) {
+        Order order = resolveOrderByIdOrCode(idOrCode);
+        if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
+            throw new ForbiddenException("Bạn không có quyền thao tác trên đơn hàng này!");
+        }
+        if (order.getOrderStatus() != OrderStatus.shipping) {
+            throw new BadRequestException("Chỉ có thể báo chưa nhận được hàng khi đơn đang ở trạng thái Đang giao hàng (shipping)!");
+        }
+
+        String cleanReason = StringUtils.hasText(reason)
+                ? reason.trim()
+                : "Quá thời gian dự kiến nhưng khách hàng chưa nhận được kiện hàng";
+        order.setDeliveryIssueReported(true);
+        order.setDeliveryIssueReason(cleanReason);
+        order.setDeliveryIssueReportedAt(LocalDateTime.now());
+
+        Order updated = orderRepository.save(order);
+        log.info("Khách hàng [{}] báo CHƯA NHẬN ĐƯỢC HÀNG cho đơn [{}], lý do: {}", userId, order.getOrderCode(), cleanReason);
+        return OrderDetailResponse.fromEntity(updated);
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailResponse resolveDeliveryIssue(Long orderId, String action, String adminNote) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với ID: " + orderId));
+
+        if (order.getOrderStatus() != OrderStatus.shipping) {
+            throw new BadRequestException("Đơn hàng không ở trạng thái Đang giao (shipping) để xử lý khiếu nại!");
+        }
+
+        String cleanAction = action != null ? action.trim().toUpperCase() : "CONTINUE_SHIPPING";
+        String note = StringUtils.hasText(adminNote) ? adminNote.trim() : null;
+
+        switch (cleanAction) {
+            case "CONTINUE_SHIPPING" -> {
+                // Gia hạn giao hàng & reset mốc 7 ngày
+                order.setDeliveryIssueReported(false);
+                order.setShippedAt(LocalDateTime.now());
+                order.setAdminDeliveryNote(note != null ? note : "Shop đã làm việc với bưu cục, kiện hàng đang được ưu tiên giao tiếp cho bạn.");
+                log.info("Admin xử lý khiếu nại đơn [{}]: Tiếp tục giao hàng & reset 7 ngày", order.getOrderCode());
+            }
+            case "CANCEL_REFUND" -> {
+                // Xác nhận thất lạc / giao thất bại -> Hủy đơn, hoàn kho & hoàn tiền
+                String cancelNote = note != null ? "Giao thất bại / Thất lạc hàng: " + note : "Giao hàng thất bại / Thất lạc bưu kiện (Admin xử lý khiếu nại)";
+                order.setDeliveryIssueReported(false);
+                order.setAdminDeliveryNote(cancelNote);
+                refundAndRestoreStock(order, cancelNote);
+                order.setOrderStatus(OrderStatus.cancelled);
+                log.info("Admin xử lý khiếu nại đơn [{}]: Hủy đơn & Hoàn kho/Hoàn tiền", order.getOrderCode());
+            }
+            case "CONFIRM_DELIVERED" -> {
+                // Sau khi kiểm tra, khách xác nhận đã nhận được hàng
+                order.setDeliveryIssueReported(false);
+                order.setAdminDeliveryNote(note != null ? note : "Đã đối soát với khách hàng và bưu cục: Khách đã nhận được sách.");
+                order.setOrderStatus(OrderStatus.completed);
+                if (order.getPaymentMethod() == PaymentMethod.cod && order.getPaymentStatus() == PaymentStatus.unpaid) {
+                    order.setPaymentStatus(PaymentStatus.paid);
+                }
+                log.info("Admin xử lý khiếu nại đơn [{}]: Xác nhận đã giao thành công", order.getOrderCode());
+            }
+            default -> throw new BadRequestException("Hành động xử lý không hợp lệ: " + action);
+        }
+
+        Order updated = orderRepository.save(order);
+        return OrderDetailResponse.fromEntity(updated);
+    }
+
+    /**
+     * Tự động chuyển các đơn đang giao (shipping) sang hoàn thành (completed) nếu sau 7 ngày
+     * khách không thao tác và không có khiếu nại "Chưa nhận được hàng".
+     */
+    @Scheduled(fixedRate = 3600000)
+    @Transactional
+    public void autoCompleteShippingOrdersAfterSevenDays() {
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(7);
+        List<Order> eligibleOrders = orderRepository.findOrdersForAutoCompletion(cutoff);
+        if (eligibleOrders.isEmpty()) return;
+
+        for (Order order : eligibleOrders) {
+            order.setOrderStatus(OrderStatus.completed);
+            order.setDeliveryIssueReported(false);
+            order.setAdminDeliveryNote("Hệ thống tự động hoàn tất đơn hàng sau 7 ngày giao hàng.");
+            if (order.getPaymentMethod() == PaymentMethod.cod && order.getPaymentStatus() == PaymentStatus.unpaid) {
+                order.setPaymentStatus(PaymentStatus.paid);
+            }
+            orderRepository.save(order);
+            log.info("Tự động hoàn thành đơn hàng [{}] sau 7 ngày ở trạng thái đang giao.", order.getOrderCode());
+        }
+    }
+
+    private void refundAndRestoreStock(Order order, String reason) {
+        if (order.getPaymentStatus() == PaymentStatus.paid) {
+            order.setPaymentStatus(PaymentStatus.refunded);
+        }
+        if (order.getCoupon() != null) {
+            Coupon cp = order.getCoupon();
+            cp.setUsedCount(Math.max(0, (cp.getUsedCount() != null ? cp.getUsedCount() : 1) - 1));
+            couponRepository.save(cp);
+        }
+        if (order.getItems() != null) {
+            for (OrderItem item : order.getItems()) {
+                Book book = item.getBook();
+                if (book != null) {
+                    book.setStockQuantity(book.getStockQuantity() + item.getQuantity());
+                    long newSold = Math.max(0, book.getSoldCount() - item.getQuantity());
+                    book.setSoldCount(newSold);
+                    bookRepository.save(book);
+                }
+            }
+        }
+        order.setCancelledReason(reason);
     }
 }
