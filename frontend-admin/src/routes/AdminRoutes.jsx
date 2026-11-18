@@ -14,6 +14,7 @@ import OrderDetailPage from '../pages/orders/OrderDetailAdminPage';
 import TransactionManagePage from '../pages/transactions/TransactionManagePage';
 import CouponManagePage from '../pages/coupons/CouponManagePage';
 import ReviewModerationPage from '../pages/reviews/ReviewModerationPage';
+import SupportChatPage from '../pages/support/SupportChatPage';
 import UserListPage from '../pages/users/UserListPage';
 import CustomerDetailPage from '../pages/users/CustomerDetailPage';
 import ReportPage from '../pages/reports/ReportPage';
@@ -64,8 +65,9 @@ export default function AdminRoutes() {
           <Route path="orders" element={<OrderListPage />} />
           <Route path="orders/:orderCode" element={<OrderDetailPage />} />
 
-          {/* Kiểm duyệt đánh giá (Staff & Admin) */}
+          {/* Kiểm duyệt đánh giá & Hỗ trợ trực tuyến (Staff & Admin) */}
           <Route path="reviews" element={<ReviewModerationPage />} />
+          <Route path="support" element={<SupportChatPage />} />
 
           {/* Các phân hệ chỉ dành riêng cho Quản Trị Viên (Admin Only) */}
           <Route element={<ProtectedRoute allowedRoles={['admin']} />}>

@@ -62,6 +62,22 @@ export const orderService = {
   },
 
   /**
+   * Khách xác nhận "Đã nhận được hàng" khi đơn đang ở trạng thái shipping
+   */
+  confirmReceived: async (idOrCode) => {
+    const response = await apiClient.put(`/orders/${idOrCode}/confirm-received`);
+    return response.data || response;
+  },
+
+  /**
+   * Khách báo "Chưa nhận được hàng" khi đơn đang ở trạng thái shipping
+   */
+  reportDeliveryIssue: async (idOrCode, reason) => {
+    const response = await apiClient.put(`/orders/${idOrCode}/report-issue`, { reason });
+    return response.data || response;
+  },
+
+  /**
    * Tạo lại link thanh toán VNPay
    */
   retryVnPay: async (id) => {

@@ -53,4 +53,12 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
            "AND (o.paymentStatus = be.web_ban_sach.entity.enums.PaymentStatus.paid OR o.orderStatus = be.web_ban_sach.entity.enums.OrderStatus.completed) " +
            "GROUP BY FUNCTION('DATE', o.createdAt) ORDER BY FUNCTION('DATE', o.createdAt) ASC")
     List<Object[]> getDailyRevenueSinceDate(@Param("startDate") LocalDateTime startDate);
+
+    /**
+     * Tìm các đơn hàng đang giao (shipping) quá hạn 7 ngày và không có khiếu nại để tự động hoàn tất.
+     */
+    @Query("SELECT o FROM Order o WHERE o.orderStatus = be.web_ban_sach.entity.enums.OrderStatus.shipping " +
+           "AND (o.deliveryIssueReported IS NULL OR o.deliveryIssueReported = false) " +
+           "AND COALESCE(o.shippedAt, o.updatedAt) <= :cutoffTime")
+    List<Order> findOrdersForAutoCompletion(@Param("cutoffTime") LocalDateTime cutoffTime);
 }

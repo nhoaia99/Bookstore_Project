@@ -37,7 +37,7 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
     );
 
     /**
-     * Requirement 6: Tổng hợp ma trận trọng số tương tác (User-Category Preference Matrix)
+     * Tổng hợp ma trận trọng số tương tác (User-Category Preference Matrix)
      * Trọng số ngầm: VIEW_BOOK: +1, SEARCH: +2, READ_SAMPLE/PREVIEW_SAMPLE: +3, WISHLIST: +4, ADD_TO_CART: +5, PURCHASE/PURCHASE_SUCCESS: +10
      */
     @Query(value = """
@@ -77,7 +77,7 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
     );
 
     /**
-     * Requirement 6: Tổng hợp ma trận sở thích tác giả theo User (User-Author Preference Matrix)
+     * Tổng hợp ma trận sở thích tác giả theo User (User-Author Preference Matrix)
      */
     @Query(value = """
         SELECT 
@@ -135,7 +135,7 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
     List<Map<String, Object>> findActiveUsersWithInteractions();
 
     /**
-     * Requirement 3: Tự động xóa các log PAGE_VIEW của IP bị khóa để tránh tràn bộ nhớ
+     * Tự động xóa các log PAGE_VIEW của IP bị khóa để tránh tràn bộ nhớ
      */
     @Modifying
     @Transactional

@@ -66,6 +66,23 @@ public class OrderDetailResponse {
     @JsonProperty("cancelled_reason")
     private String cancelledReason;
 
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonProperty("shipped_at")
+    private LocalDateTime shippedAt;
+
+    @JsonProperty("delivery_issue_reported")
+    private Boolean deliveryIssueReported;
+
+    @JsonProperty("delivery_issue_reason")
+    private String deliveryIssueReason;
+
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonProperty("delivery_issue_reported_at")
+    private LocalDateTime deliveryIssueReportedAt;
+
+    @JsonProperty("admin_delivery_note")
+    private String adminDeliveryNote;
+
     @JsonProperty("payment_url")
     private String paymentUrl;
 
@@ -112,6 +129,11 @@ public class OrderDetailResponse {
                 .orderStatus(order.getOrderStatus())
                 .customerNotes(order.getCustomerNotes())
                 .cancelledReason(order.getCancelledReason())
+                .shippedAt(order.getShippedAt())
+                .deliveryIssueReported(Boolean.TRUE.equals(order.getDeliveryIssueReported()))
+                .deliveryIssueReason(order.getDeliveryIssueReason())
+                .deliveryIssueReportedAt(order.getDeliveryIssueReportedAt())
+                .adminDeliveryNote(order.getAdminDeliveryNote())
                 .items(itemResponses)
                 .transactions(txResponses)
                 .createdAt(order.getCreatedAt())

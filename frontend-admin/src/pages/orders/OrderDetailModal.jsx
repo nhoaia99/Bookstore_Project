@@ -24,9 +24,10 @@ import {
   ExternalLink
 } from 'lucide-react';
 
-export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrderStatus }) {
+export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrderStatus, onResolveDeliveryIssue }) {
   const [selectedStatus, setSelectedStatus] = useState('');
   const [cancelledReason, setCancelledReason] = useState('');
+  const [adminResolveNote, setAdminResolveNote] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -34,6 +35,7 @@ export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrder
     if (order) {
       setSelectedStatus(order.orderStatus);
       setCancelledReason(order.cancelledReason || '');
+      setAdminResolveNote(order.adminDeliveryNote || '');
       setErrorMsg('');
     }
   }, [order, isOpen]);
@@ -352,7 +354,7 @@ export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrder
                       <option value="confirmed">Đã xác nhận (confirmed)</option>
                       <option value="processing">Đang đóng gói (processing)</option>
                       <option value="shipping">Đang giao hàng (shipping)</option>
-                      <option value="completed">Đã hoàn thành (completed)</option>
+                      <option value="completed" disabled>Đã hoàn thành (Khách xác nhận / Tự động 7 ngày)</option>
                       <option value="cancelled">Hủy đơn hàng (cancelled)</option>
                     </select>
                   </div>
@@ -400,15 +402,15 @@ export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrder
 
                   <button
                     type="submit"
-                    disabled={isSaving}
-                    className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-2"
+                    disabled={isSaving || selectedStatus === 'completed'}
+                    className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-2"
                   >
                     {isSaving ? <span>Đang cập nhật...</span> : <span>Lưu Thay Đổi Trạng Thái</span>}
                   </button>
                 </form>
 
                 {/* Các nút bấm thao tác chuyển trạng thái nhanh */}
-                <div className="pt-3 border-t border-sky-100/80 space-y-1.5">
+                <div className="pt-3 border-t border-sky-100/80 space-y-2">
                   <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     Thao tác nhanh:
                   </p>
@@ -417,7 +419,7 @@ export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrder
                       <button
                         type="button"
                         onClick={() => handleQuickChange('confirmed')}
-                        className="p-2 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1"
+                        className="p-2 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 col-span-2"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>Xác Nhận Đơn</span>
@@ -428,7 +430,7 @@ export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrder
                       <button
                         type="button"
                         onClick={() => handleQuickChange('processing')}
-                        className="p-2 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1"
+                        className="p-2 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 col-span-2"
                       >
                         <Package className="w-3.5 h-3.5" />
                         <span>Bắt Đầu Đóng Gói</span>
@@ -439,24 +441,72 @@ export default function OrderDetailModal({ isOpen, onClose, order, onUpdateOrder
                       <button
                         type="button"
                         onClick={() => handleQuickChange('shipping')}
-                        className="p-2 rounded-xl bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1"
+                        className="p-2 rounded-xl bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 col-span-2"
                       >
                         <Truck className="w-3.5 h-3.5" />
                         <span>Bàn Giao Shipper</span>
                       </button>
                     )}
-
-                    {order.orderStatus === 'shipping' && (
-                      <button
-                        type="button"
-                        onClick={() => handleQuickChange('completed')}
-                        className="p-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-bold text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 col-span-2"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Xác Nhận Đã Giao Thành Công</span>
-                      </button>
-                    )}
                   </div>
+
+                  {order.orderStatus === 'shipping' && !order.deliveryIssueReported && (
+                    <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-900 leading-relaxed">
+                      <strong>⏳ Đang chờ khách xác nhận:</strong> Đơn hàng đang được vận chuyển. Khi khách bấm <em>"Đã nhận được hàng"</em> (hoặc sau 7 ngày không có khiếu nại), đơn sẽ tự động chuyển sang <strong>Hoàn thành</strong>.
+                    </div>
+                  )}
+
+                  {order.orderStatus === 'shipping' && order.deliveryIssueReported && (
+                    <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-2.5 text-xs">
+                      <div className="flex items-start gap-2 text-amber-900">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-black">⚠️ Khách báo CHƯA NHẬN ĐƯỢC HÀNG</p>
+                          <p className="text-[11px] text-amber-800 mt-0.5">
+                            Lý do: <strong>{order.deliveryIssueReason}</strong>
+                          </p>
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={adminResolveNote}
+                        onChange={(e) => setAdminResolveNote(e.target.value)}
+                        placeholder="Nhập ghi chú xử lý / phản hồi cho khách..."
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs outline-none"
+                      />
+
+                      <div className="grid grid-cols-1 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onResolveDeliveryIssue?.(order.id, order.orderCode, 'CONTINUE_SHIPPING', adminResolveNote)
+                          }
+                          className="py-2 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                        >
+                          🚚 Gia Hạn & Tiếp Tục Giao (Reset 7 ngày)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onResolveDeliveryIssue?.(order.id, order.orderCode, 'CONFIRM_DELIVERED', adminResolveNote)
+                          }
+                          className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                        >
+                          ✅ Đã Đối Soát: Khách Đã Nhận Được Sách
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!window.confirm('Xác nhận đơn hàng thất lạc / giao thất bại? Hệ thống sẽ HỦY ĐƠN, hoàn kho và hoàn tiền (nếu đã thanh toán).')) return;
+                            onResolveDeliveryIssue?.(order.id, order.orderCode, 'CANCEL_REFUND', adminResolveNote);
+                          }}
+                          className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                        >
+                          ❌ Giao Thất Bại / Thất Lạc (Hủy & Hoàn Tiền/Kho)
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

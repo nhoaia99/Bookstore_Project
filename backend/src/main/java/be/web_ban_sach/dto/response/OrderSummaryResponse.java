@@ -48,6 +48,19 @@ public class OrderSummaryResponse {
     private Integer totalItems;
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonProperty("shipped_at")
+    private LocalDateTime shippedAt;
+
+    @JsonProperty("delivery_issue_reported")
+    private Boolean deliveryIssueReported;
+
+    @JsonProperty("delivery_issue_reason")
+    private String deliveryIssueReason;
+
+    @JsonProperty("admin_delivery_note")
+    private String adminDeliveryNote;
+
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     @JsonProperty("created_at")
     private LocalDateTime createdAt;
 
@@ -69,6 +82,10 @@ public class OrderSummaryResponse {
                 .paymentStatus(order.getPaymentStatus())
                 .orderStatus(order.getOrderStatus())
                 .totalItems(totalCount)
+                .shippedAt(order.getShippedAt())
+                .deliveryIssueReported(Boolean.TRUE.equals(order.getDeliveryIssueReported()))
+                .deliveryIssueReason(order.getDeliveryIssueReason())
+                .adminDeliveryNote(order.getAdminDeliveryNote())
                 .createdAt(order.getCreatedAt())
                 .build();
     }

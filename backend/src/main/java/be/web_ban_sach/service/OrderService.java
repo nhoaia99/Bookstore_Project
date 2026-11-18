@@ -62,7 +62,22 @@ public interface OrderService {
     PageResponse<OrderSummaryResponse> getAdminOrders(AdminOrderFilterRequest filterRequest);
 
     /**
-     * Quản trị viên cập nhật trạng thái đơn hàng (confirmed -> processing -> shipping -> completed).
+     * Quản trị viên cập nhật trạng thái đơn hàng (confirmed -> processing -> shipping).
      */
     OrderDetailResponse updateOrderStatus(Long orderId, UpdateOrderStatusRequest request);
+
+    /**
+     * Khách hàng xác nhận "Đã nhận được hàng" khi đơn đang ở trạng thái shipping -> chuyển sang completed.
+     */
+    OrderDetailResponse confirmOrderReceived(Long userId, String idOrCode);
+
+    /**
+     * Khách hàng báo "Chưa nhận được hàng" khi đơn đang ở trạng thái shipping -> tạm dừng tự động hoàn tất 7 ngày.
+     */
+    OrderDetailResponse reportDeliveryIssue(Long userId, String idOrCode, String reason);
+
+    /**
+     * Quản trị viên / Nhân viên xử lý khiếu nại giao hàng (CONTINUE_SHIPPING | CANCEL_REFUND | CONFIRM_DELIVERED).
+     */
+    OrderDetailResponse resolveDeliveryIssue(Long orderId, String action, String adminNote);
 }
