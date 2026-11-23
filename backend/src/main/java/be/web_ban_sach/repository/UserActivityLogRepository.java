@@ -38,7 +38,8 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
 
     /**
      * Tổng hợp ma trận trọng số tương tác (User-Category Preference Matrix)
-     * Trọng số ngầm: VIEW_BOOK: +1, SEARCH: +2, READ_SAMPLE/PREVIEW_SAMPLE: +3, WISHLIST: +4, ADD_TO_CART: +5, PURCHASE/PURCHASE_SUCCESS: +10
+     * Trọng số ngầm: VIEW_BOOK: +1, READ_SAMPLE/PREVIEW_SAMPLE: +3, WISHLIST: +4, ADD_TO_CART: +5, PURCHASE/PURCHASE_SUCCESS: +10
+     * (SEARCH không có target_id nên không tính ở đây; từ khóa tìm kiếm được dùng riêng trong RecommendationService)
      */
     @Query(value = """
         SELECT 
@@ -56,7 +57,7 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
                     WHEN 'PURCHASE' THEN 10
                     WHEN 'PURCHASE_SUCCESS' THEN 10
                     WHEN 'ORDER_CREATED' THEN 10
-                    ELSE 1
+                    ELSE 0
                 END
             ) AS preference_score,
             COUNT(l.id) AS interaction_count
@@ -67,6 +68,10 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
         WHERE l.user_id = :userId
           AND l.created_at >= :sinceDate
           AND l.target_id IS NOT NULL
+          AND l.role IN ('customer', 'guest')
+          -- Chỉ các hành động có target_id là ID sách (VIEW_CATEGORY dùng ID thể loại, LOGIN dùng ID user...)
+          AND l.action_type IN ('VIEW_BOOK', 'READ_SAMPLE', 'PREVIEW_SAMPLE', 'WISHLIST',
+                                'ADD_TO_CART', 'PURCHASE', 'PURCHASE_SUCCESS', 'ORDER_CREATED')
         GROUP BY c.id, c.name, c.slug
         ORDER BY preference_score DESC
         LIMIT 10
@@ -94,7 +99,7 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
                     WHEN 'PURCHASE' THEN 10
                     WHEN 'PURCHASE_SUCCESS' THEN 10
                     WHEN 'ORDER_CREATED' THEN 10
-                    ELSE 1
+                    ELSE 0
                 END
             ) AS preference_score,
             COUNT(l.id) AS interaction_count
@@ -105,6 +110,10 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
         WHERE l.user_id = :userId
           AND l.created_at >= :sinceDate
           AND l.target_id IS NOT NULL
+          AND l.role IN ('customer', 'guest')
+          -- Chỉ các hành động có target_id là ID sách (VIEW_CATEGORY dùng ID thể loại, LOGIN dùng ID user...)
+          AND l.action_type IN ('VIEW_BOOK', 'READ_SAMPLE', 'PREVIEW_SAMPLE', 'WISHLIST',
+                                'ADD_TO_CART', 'PURCHASE', 'PURCHASE_SUCCESS', 'ORDER_CREATED')
         GROUP BY a.id, a.name
         ORDER BY preference_score DESC
         LIMIT 10
@@ -115,6 +124,19 @@ public interface UserActivityLogRepository extends JpaRepository<UserActivityLog
     );
 
     long countByCreatedAtAfter(LocalDateTime since);
+
+    /**
+     * Gắn các log ghi nhận lúc khách chưa đăng nhập (cùng session_id) vào tài khoản vừa đăng nhập,
+     * để lịch sử xem/đọc thử trước khi đăng nhập vẫn được dùng cho gợi ý sách.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+        UPDATE user_activity_logs
+        SET user_id = :userId, role = 'customer'
+        WHERE session_id = :sessionId AND user_id IS NULL
+    """, nativeQuery = true)
+    int attachGuestLogsToUser(@Param("sessionId") String sessionId, @Param("userId") Long userId);
 
     /**
      * Danh sách người dùng có tương tác gần đây phục vụ tra cứu nhanh ma trận gợi ý

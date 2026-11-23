@@ -85,8 +85,14 @@ apiClient.interceptors.request.use(
     if (token && !config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    const sessionId = sessionStorage.getItem('bookstore_session_id');
-    if (sessionId && !config.headers['X-Session-Id']) {
+    // Luôn có Session ID ngay từ request đầu tiên để các lượt xem sách của khách vãng lai
+    // được gom chung một phiên (phục vụ gợi ý sách và gắn vào tài khoản khi đăng nhập)
+    let sessionId = sessionStorage.getItem('bookstore_session_id');
+    if (!sessionId) {
+      sessionId = 'sess_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
+      sessionStorage.setItem('bookstore_session_id', sessionId);
+    }
+    if (!config.headers['X-Session-Id']) {
       config.headers['X-Session-Id'] = sessionId;
     }
     return config;

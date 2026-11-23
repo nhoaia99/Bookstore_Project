@@ -391,6 +391,22 @@ public class BookServiceImpl implements BookService {
         }
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<BookSummaryResponse> getPublishedSummariesByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return Collections.emptyList();
+        Map<Long, Book> byId = new HashMap<>();
+        for (Book book : bookRepository.findAllById(ids)) {
+            if (book.getStatus() == BookStatus.published) byId.put(book.getId(), book);
+        }
+        List<BookSummaryResponse> result = new ArrayList<>();
+        for (Long id : ids) {
+            Book book = byId.get(id);
+            if (book != null) result.add(mapToSummaryResponse(book));
+        }
+        return result;
+    }
+
     private BookSummaryResponse mapToSummaryResponse(Book book) {
         RatingData ratingData = getRatingData(book.getId());
 

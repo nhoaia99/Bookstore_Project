@@ -147,6 +147,23 @@ public class UserTrackingService {
         return result;
     }
 
+    /**
+     * Sau khi đăng nhập: chuyển các log ghi lúc còn là khách vãng lai (cùng session_id) sang tài khoản,
+     * để sách đã xem trước khi đăng nhập vẫn được dùng cho gợi ý.
+     */
+    @Async
+    public void attachGuestSessionToUser(String sessionId, Long userId) {
+        if (sessionId == null || sessionId.isBlank() || userId == null) return;
+        try {
+            int updated = userActivityLogRepository.attachGuestLogsToUser(sessionId.trim(), userId);
+            if (updated > 0) {
+                log.debug("Đã gắn {} log khách vãng lai (session {}) vào user {}", updated, sessionId, userId);
+            }
+        } catch (Exception e) {
+            log.warn("Không thể gắn log khách vãng lai vào user {}: {}", userId, e.getMessage());
+        }
+    }
+
     public List<Map<String, Object>> getActiveUsersSummary() {
         return userActivityLogRepository.findActiveUsersWithInteractions();
     }

@@ -19,6 +19,7 @@ import {
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import BookCard from '../../components/book/BookCard';
+import { RelatedBooksGrid } from '../../components/book/RecommendationSections';
 import BookPreviewModal from '../../components/book/BookPreviewModal';
 import bookService from '../../services/bookService';
 import reviewService from '../../services/reviewService';
@@ -52,6 +53,8 @@ export default function BookDetailPage() {
     breakdown: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
   });
   const [relatedBooks, setRelatedBooks] = useState([]);
+  // Các khối sách liên quan từ GET /api/books/{id}/similar (người mua cũng mua, cùng tác giả, cùng thể loại)
+  const [similarSections, setSimilarSections] = useState([]);
   const [newRating, setNewRating] = useState(5);
   const [newComment, setNewComment] = useState('');
   const [hoverRating, setHoverRating] = useState(0);
@@ -88,19 +91,34 @@ export default function BookDetailPage() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
 
         loadReviews(realBook.id);
+
+        // Dự phòng: sách bán chạy cùng thể loại (dùng khi API gợi ý lỗi hoặc không có kết quả)
+        const loadCategoryFallback = () =>
+          bookService
+            .getBooks({
+              size: 5,
+              sort: 'sold_desc',
+              categorySlug: realBook.subCategorySlug || realBook.categorySlug || undefined,
+            })
+            .then((res) => {
+              if (!cancelled) {
+                setRelatedBooks(res.content.filter((b) => b.id !== realBook.id).slice(0, 4));
+              }
+            })
+            .catch(() => {
+              if (!cancelled) setRelatedBooks([]);
+            });
+
+        setSimilarSections([]);
         bookService
-          .getBooks({
-            size: 5,
-            sort: 'sold_desc',
-            categorySlug: realBook.subCategorySlug || realBook.categorySlug || undefined,
-          })
-          .then((res) => {
-            if (!cancelled) {
-              setRelatedBooks(res.content.filter((b) => b.id !== realBook.id).slice(0, 4));
-            }
+          .getSimilarBooks(realBook.id)
+          .then((sections) => {
+            if (cancelled) return;
+            setSimilarSections(sections);
+            if (sections.length === 0) loadCategoryFallback();
           })
           .catch(() => {
-            if (!cancelled) setRelatedBooks([]);
+            if (!cancelled) loadCategoryFallback();
           });
       })
       .catch((err) => {
@@ -777,7 +795,18 @@ export default function BookDetailPage() {
         )}
       </div>
 
-      {/* 4. SÁCH CÙNG THỂ LOẠI LIÊN QUAN */}
+      {/* 4. SÁCH LIÊN QUAN: ưu tiên các khối gợi ý theo hành vi mua, dự phòng bằng sách cùng thể loại */}
+      {similarSections.length > 0 ? (
+        <section className="bg-white rounded-3xl p-6 sm:p-10 border border-slate-200/80 shadow-sm space-y-6">
+          <div className="pb-4 border-b border-slate-100">
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900">Có Thể Bạn Cũng Thích</h2>
+            <p className="text-xs text-slate-500">
+              Gợi ý dựa trên lịch sử mua hàng, tác giả và thể loại của cuốn sách này
+            </p>
+          </div>
+          <RelatedBooksGrid sections={similarSections} />
+        </section>
+      ) : (
       <section className="bg-white rounded-3xl p-6 sm:p-10 border border-slate-200/80 shadow-sm space-y-6">
         <div className="flex items-center justify-between pb-4 border-b border-slate-100">
           <div>
@@ -802,6 +831,7 @@ export default function BookDetailPage() {
           ))}
         </div>
       </section>
+      )}
 
       {/* MODAL ĐỌC THỬ SÁCH MẪU */}
       <BookPreviewModal

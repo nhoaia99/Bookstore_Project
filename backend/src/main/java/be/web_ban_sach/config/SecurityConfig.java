@@ -134,6 +134,7 @@ public class SecurityConfig {
                                 "/api/v1/publishers/**", "/api/publishers/**",
                                 "/api/v1/reviews/**", "/api/reviews/**",
                                 "/api/v1/search/**", "/api/search/**",
+                                "/api/v1/recommendations/**", "/api/recommendations/**",
                                 "/api/v1/coupons/**", "/api/coupons/**",
                                 "/api/v1/orders/track", "/api/orders/track"
                         ).permitAll()

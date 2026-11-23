@@ -577,6 +577,20 @@ CREATE TABLE IF NOT EXISTS user_activity_logs (
     CONSTRAINT fk_activity_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Độ giống nhau giữa 2 cuốn sách theo hành vi mua (Jaccard): số khách mua cả A và B / số khách mua A hoặc B.
+-- Được RecommendationService tính lại mỗi đêm, dùng cho khối "Người mua sách này cũng mua".
+CREATE TABLE IF NOT EXISTS book_similarity (
+    book_id BIGINT UNSIGNED NOT NULL,
+    similar_book_id BIGINT UNSIGNED NOT NULL,
+    co_count INT UNSIGNED NOT NULL,
+    score DECIMAL(10, 6) NOT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (book_id, similar_book_id),
+    INDEX idx_similarity_book_score (book_id, score),
+    CONSTRAINT fk_similarity_book FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+    CONSTRAINT fk_similarity_similar FOREIGN KEY (similar_book_id) REFERENCES books(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Dữ liệu mẫu kiểm thử hệ thống bảo mật & IP Blacklist
 INSERT INTO ip_blacklist (ip_address, violation_count_today, violation_days_count, ban_status, banned_until, reason, last_violation_at) VALUES
 ('192.168.1.150', 6, 1, 'temp_banned', DATE_ADD(NOW(), INTERVAL 1 DAY), 'Vượt quá 100 req/min quá 5 lần trong ngày', NOW()),
