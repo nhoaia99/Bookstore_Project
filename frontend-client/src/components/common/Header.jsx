@@ -20,12 +20,25 @@ import {
   Package,
   Layers,
   KeyRound,
+  Clock,
+  Check,
   X
 } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { categoryService } from '../../services/categoryService';
 import bookService from '../../services/bookService';
+
+const POPULAR_SEARCHES = ['Đắc Nhân Tâm', 'Mắt Biếc', 'Dale Carnegie', 'Nguyễn Nhật Ánh', 'Clean Code'];
+
+/** Icon mặc định cho các danh mục gốc khi dữ liệu danh mục không có trường icon */
+const CATEGORY_ICON_BY_SLUG = {
+  'sach-kinh-te': 'TrendingUp',
+  'sach-van-hoc': 'BookOpen',
+  'sach-thieu-nhi': 'Smile',
+  'sach-cong-nghe-thong-tin': 'Globe',
+  'sach-ky-nang-song': 'Sparkles',
+};
 
 export default function Header() {
   const navigate = useNavigate();
@@ -47,6 +60,46 @@ export default function Header() {
   const userMenuRef = useRef(null);
   const categoryMenuRef = useRef(null);
   const searchContainerRef = useRef(null);
+  const categoryPickerRef = useRef(null);
+  const [isCategoryPickerOpen, setIsCategoryPickerOpen] = useState(false);
+
+  // Lịch sử tìm kiếm gần đây (lưu trên trình duyệt) & từ khóa phổ biến hiển thị khi ô tìm kiếm đang trống
+  const [recentSearches, setRecentSearches] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('bookstore_recent_searches') || '[]').slice(0, 5);
+    } catch {
+      return [];
+    }
+  });
+
+  const saveRecentSearch = (keyword) => {
+    const next = [keyword, ...recentSearches.filter((k) => k.toLowerCase() !== keyword.toLowerCase())].slice(0, 5);
+    setRecentSearches(next);
+    try {
+      localStorage.setItem('bookstore_recent_searches', JSON.stringify(next));
+    } catch {
+      /* bỏ qua khi trình duyệt chặn localStorage */
+    }
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    try {
+      localStorage.removeItem('bookstore_recent_searches');
+    } catch {
+      /* bỏ qua */
+    }
+  };
+
+  const runSearch = (keyword) => {
+    const q = keyword.trim();
+    if (!q) return;
+    saveRecentSearch(q);
+    setSearchQuery(q);
+    setIsSearchFocused(false);
+    const catQuery = selectedCategorySlug !== 'all' ? `&category=${selectedCategorySlug}` : '';
+    navigate(`/search?q=${encodeURIComponent(q)}${catQuery}`);
+  };
 
   // Gợi ý Live Search Autocomplete (Sách + Tác giả) lấy từ GET /api/books?keyword=...
   const [searchSuggestions, setSearchSuggestions] = useState({ books: [], authors: [] });
@@ -112,17 +165,27 @@ export default function Header() {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
         setIsSearchFocused(false);
       }
+      if (categoryPickerRef.current && !categoryPickerRef.current.contains(e.target)) {
+        setIsCategoryPickerOpen(false);
+      }
+    };
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') setIsCategoryPickerOpen(false);
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, []);
+
+  const selectedCategoryName =
+    categories.find((c) => c.slug === selectedCategorySlug)?.name || 'Tất cả danh mục';
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    if (!searchQuery.trim()) return;
-    setIsSearchFocused(false);
-    const catQuery = selectedCategorySlug !== 'all' ? `&category=${selectedCategorySlug}` : '';
-    navigate(`/search?q=${encodeURIComponent(searchQuery.trim())}${catQuery}`);
+    runSearch(searchQuery);
   };
 
   const getCategoryIcon = (iconName) => {
@@ -196,24 +259,15 @@ export default function Header() {
           {/* SEARCH BAR */}
           <div ref={searchContainerRef} className="flex-1 max-w-2xl relative">
             <form
+              role="search"
               onSubmit={handleSearchSubmit}
-              className="flex items-center rounded-xl border-2 border-sky-600 bg-white shadow-sm overflow-hidden focus-within:ring-4 focus-within:ring-sky-100 transition-all"
+              className={`flex items-center h-11 rounded-full border transition-all ${
+                isSearchFocused
+                  ? 'bg-white border-sky-500 ring-4 ring-sky-100'
+                  : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+              }`}
             >
-              {/* Category selector in search bar */}
-              <div className="hidden lg:flex items-center border-r border-slate-200 px-3 py-2 bg-slate-50 text-slate-600 text-xs">
-                <select
-                  value={selectedCategorySlug}
-                  onChange={(e) => setSelectedCategorySlug(e.target.value)}
-                  className="bg-transparent border-none outline-none pr-2 cursor-pointer font-medium text-slate-700"
-                >
-                  <option value="all">Tất cả danh mục</option>
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.slug}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <Search className="w-4 h-4 text-slate-400 ml-4 shrink-0" />
 
               {/* Input */}
               <input
@@ -224,8 +278,15 @@ export default function Header() {
                   setSearchQuery(e.target.value);
                   setIsSearchFocused(true);
                 }}
-                placeholder="Tìm sách, tác giả, nhà xuất bản, mã ISBN..."
-                className="w-full py-2.5 px-4 text-sm text-slate-800 placeholder-slate-400 bg-transparent outline-none"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setIsSearchFocused(false);
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder="Tìm sách, tác giả, ISBN..."
+                aria-label="Tìm sách, tác giả, ISBN"
+                className="flex-1 min-w-0 h-full px-3 text-sm text-slate-800 placeholder-slate-400 bg-transparent outline-none"
               />
 
               {/* Clear button */}
@@ -233,21 +294,141 @@ export default function Header() {
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="p-1 text-slate-400 hover:text-slate-600 mr-1 cursor-pointer"
+                  aria-label="Xóa từ khóa"
+                  className="p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 mr-1 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
 
+              {/* Lọc theo danh mục (chỉ hiện trên màn hình rộng) - dropdown tự vẽ thay cho <select> mặc định */}
+              <div ref={categoryPickerRef} className="hidden xl:flex items-center relative h-6 border-l border-slate-200 pl-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSearchFocused(false);
+                    setIsCategoryPickerOpen((open) => !open);
+                  }}
+                  aria-haspopup="listbox"
+                  aria-expanded={isCategoryPickerOpen}
+                  aria-label="Lọc theo danh mục"
+                  className={`flex items-center gap-1 max-w-[10rem] h-7 px-2.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    selectedCategorySlug !== 'all'
+                      ? 'bg-sky-50 text-sky-700'
+                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'
+                  }`}
+                >
+                  <span className="truncate">{selectedCategoryName}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${isCategoryPickerOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {isCategoryPickerOpen && (
+                  <ul
+                    role="listbox"
+                    aria-label="Danh mục tìm kiếm"
+                    className="absolute right-0 top-full mt-3 w-60 p-1.5 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50"
+                  >
+                    {[{ id: 'all', slug: 'all', name: 'Tất cả danh mục' }, ...categories].map((cat) => {
+                      const isSelected = selectedCategorySlug === cat.slug;
+                      return (
+                        <li key={cat.id}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setSelectedCategorySlug(cat.slug);
+                              setIsCategoryPickerOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-left transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-sky-50 text-sky-700 font-bold'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="w-7 h-7 rounded-lg bg-slate-50 flex items-center justify-center shrink-0">
+                              {cat.slug === 'all' ? (
+                                <Layers className="w-4 h-4 text-slate-500" />
+                              ) : (
+                                getCategoryIcon(cat.icon || CATEGORY_ICON_BY_SLUG[cat.slug])
+                              )}
+                            </span>
+                            <span className="flex-1 truncate">{cat.name}</span>
+                            {isSelected && <Check className="w-4 h-4 text-sky-600 shrink-0" />}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
               {/* Search button */}
               <button
                 type="submit"
-                className="bg-sky-600 hover:bg-sky-700 text-white px-5 py-2.5 font-medium text-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+                aria-label="Tìm kiếm"
+                className="m-1 h-9 px-3 lg:px-5 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
-                <Search className="w-4 h-4" />
-                <span className="hidden sm:inline">Tìm kiếm</span>
+                <Search className="w-4 h-4 lg:hidden" />
+                <span className="hidden lg:inline">Tìm kiếm</span>
               </button>
             </form>
+
+            {/* GỢI Ý KHI Ô TÌM KIẾM ĐANG TRỐNG: tìm kiếm gần đây + phổ biến */}
+            {isSearchFocused && !searchQuery.trim() && (
+              <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 p-4 space-y-4">
+                {recentSearches.length > 0 && (
+                  <div>
+                    <div className="flex items-center justify-between mb-2 px-1">
+                      <span className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                        Tìm kiếm gần đây
+                      </span>
+                      <button
+                        type="button"
+                        onClick={clearRecentSearches}
+                        className="text-[11px] font-bold text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        Xóa
+                      </button>
+                    </div>
+                    <div className="space-y-0.5">
+                      {recentSearches.map((keyword) => (
+                        <button
+                          key={keyword}
+                          type="button"
+                          onClick={() => runSearch(keyword)}
+                          className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-sm text-slate-700 hover:bg-slate-50 text-left cursor-pointer"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="truncate">{keyword}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <span className="block text-[11px] font-black text-slate-400 uppercase tracking-wider mb-2 px-1">
+                    Tìm kiếm phổ biến
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {POPULAR_SEARCHES.map((keyword) => (
+                      <button
+                        key={keyword}
+                        type="button"
+                        onClick={() => runSearch(keyword)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-xs font-medium text-slate-600 transition-colors cursor-pointer"
+                      >
+                        <TrendingUp className="w-3 h-3" />
+                        {keyword}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* LIVE SEARCH AUTOCOMPLETE DROPDOWN */}
             {isSearchFocused && searchQuery.trim().length >= 1 && (
@@ -348,25 +529,6 @@ export default function Header() {
               </div>
             )}
 
-            {/* Quick search tags */}
-            <div className="hidden md:flex items-center gap-2 mt-1.5 text-xs text-slate-500 overflow-x-auto whitespace-nowrap scrollbar-none">
-              <span className="text-slate-400">Gợi ý:</span>
-              <Link to="/search?q=Đắc Nhân Tâm" className="hover:text-sky-600 transition-colors">
-                Đắc Nhân Tâm
-              </Link>
-              <span>•</span>
-              <Link to="/search?q=Mắt Biếc" className="hover:text-sky-600 transition-colors">
-                Mắt Biếc
-              </Link>
-              <span>•</span>
-              <Link to="/search?q=Dale Carnegie" className="hover:text-sky-600 transition-colors">
-                Dale Carnegie
-              </Link>
-              <span>•</span>
-              <Link to="/category/sach-kinh-te" className="hover:text-sky-600 transition-colors">
-                Sách Kinh Tế
-              </Link>
-            </div>
           </div>
 
           {/* ACTION BUTTONS (Wishlist, Cart, Account) */}

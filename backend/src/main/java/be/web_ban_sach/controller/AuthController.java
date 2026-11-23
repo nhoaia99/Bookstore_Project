@@ -76,6 +76,8 @@ public class AuthController {
                     Map.of("email", response.getUser().getEmail() != null ? response.getUser().getEmail() : "",
                            "role", userRole)
             );
+            // Gắn lịch sử xem sách lúc chưa đăng nhập (cùng X-Session-Id) vào tài khoản để dùng cho gợi ý
+            userTrackingService.attachGuestSessionToUser(httpRequest.getHeader("X-Session-Id"), response.getUser().getId());
         }
         return ResponseEntity.ok(ApiResponse.success("Đăng nhập thành công!", response));
     }

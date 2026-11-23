@@ -138,6 +138,19 @@ const buildQueryParams = (params = {}) => {
   return query;
 };
 
+/**
+ * Chuẩn hóa danh sách khối gợi ý từ Backend: [{ key, title, reason, books: [BookSummary] }]
+ */
+const normalizeSections = (sections, categoryIndex) =>
+  (Array.isArray(sections) ? sections : [])
+    .map((s) => ({
+      key: s.key,
+      title: s.title,
+      reason: s.reason,
+      books: (s.books || []).map((b) => normalizeBook(b, categoryIndex)).filter(Boolean),
+    }))
+    .filter((s) => s.books.length > 0);
+
 // Cache các promise đang bay để chống request trùng lặp (ví dụ do React StrictMode remount)
 const inFlightBookBySlug = new Map();
 
@@ -175,6 +188,31 @@ export const bookService = {
     })();
     inFlightBookBySlug.set(slug, promise);
     return promise;
+  },
+
+  /**
+   * GET /api/recommendations/me - Các khối gợi ý sách theo hoạt động của khách.
+   * Khách đã đăng nhập: dựa trên tài khoản (Bearer token). Khách vãng lai: dựa trên header X-Session-Id
+   * (apiClient tự gửi). Mỗi khối: { key, title, reason, books[] }.
+   */
+  getRecommendations: async () => {
+    const [res, categoryIndex] = await Promise.all([
+      apiClient.get('/recommendations/me'),
+      categoryService.getCategoryIndex(),
+    ]);
+    return normalizeSections(res.data, categoryIndex);
+  },
+
+  /**
+   * GET /api/books/{id}/similar - Sách liên quan cho trang chi tiết:
+   * also_bought (người mua cũng mua), same_author (cùng tác giả), same_category (cùng thể loại).
+   */
+  getSimilarBooks: async (bookId) => {
+    const [res, categoryIndex] = await Promise.all([
+      apiClient.get(`/books/${bookId}/similar`),
+      categoryService.getCategoryIndex(),
+    ]);
+    return normalizeSections(res.data, categoryIndex);
   },
 
   /**

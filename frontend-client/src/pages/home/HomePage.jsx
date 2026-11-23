@@ -16,11 +16,14 @@ import {
   CreditCard,
   Gift,
   Smile,
-  Globe
+  Globe,
+  PenLine
 } from 'lucide-react';
 import BookCard from '../../components/book/BookCard';
 import { categoryService } from '../../services/categoryService';
 import bookService from '../../services/bookService';
+import RecommendationTabs, { RecentlyViewedStrip } from '../../components/book/RecommendationSections';
+import { useAuth } from '../../context/AuthContext';
 
 // Slide dữ liệu cho Hero Banner Slider
 const HERO_SLIDES = [
@@ -119,6 +122,34 @@ export default function HomePage() {
     };
   }, []);
 
+  // Gợi ý sách theo hoạt động của khách (GET /api/recommendations/me).
+  // Tải lại khi đăng nhập / đăng xuất để chuyển giữa gợi ý theo phiên khách và theo tài khoản.
+  const { isAuthenticated } = useAuth();
+  const [recommendationSections, setRecommendationSections] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    bookService
+      .getRecommendations()
+      .then((sections) => {
+        // Trang chủ đã có khối "Sách bán chạy" riêng, giỏ hàng có trên header nên chỉ giữ các khối gợi ý cá nhân
+        if (!cancelled) {
+          setRecommendationSections(sections.filter((s) => !['bestsellers', 'in_cart'].includes(s.key)));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRecommendationSections([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
+
+  // Tách khối "đã xem gần đây" (hiển thị dạng dải nhỏ cuối trang) khỏi các khối gợi ý dạng tab
+  const recentlyViewedBooks =
+    recommendationSections.find((s) => s.key === 'recently_viewed')?.books || [];
+  const tabSections = recommendationSections.filter((s) => s.key !== 'recently_viewed');
+
   // Sách nổi bật trên banner: 3 cuốn bán chạy nhất thật trong DB
   const heroBook = bestSellerBooks[currentSlide] || null;
 
@@ -134,7 +165,7 @@ export default function HomePage() {
   };
 
   return (
-    <div className="space-y-12 pb-8 font-sans">
+    <div className="space-y-12 font-sans">
       {/* 1. HERO BANNER SLIDER */}
       <section className="relative overflow-hidden text-white">
         <div
@@ -291,6 +322,13 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* 2B. GỢI Ý DÀNH CHO BẠN (THEO HOẠT ĐỘNG XEM / TÌM KIẾM / MUA SÁCH) */}
+      {tabSections.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4">
+          <RecommendationTabs sections={tabSections} />
+        </section>
+      )}
+
       {/* 3. KHUYẾN MÃI HOT (FLASH SALE VỚI COUNTDOWN TIMER) */}
       <section className="max-w-7xl mx-auto px-4">
         <div className="rounded-3xl bg-gradient-to-r from-rose-500 via-rose-600 to-amber-500 p-1 shadow-lg">
@@ -412,13 +450,18 @@ export default function HomePage() {
 
       {/* 6. TÁC GIẢ NỔI BẬT */}
       <section className="max-w-7xl mx-auto px-4">
-        <div className="bg-slate-900 text-white rounded-3xl p-6 sm:p-10 shadow-xl space-y-6">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-black text-white">Tác Giả Nổi Bật</h2>
-              <p className="text-xs text-slate-400">Gặp gỡ các cây bút hàng đầu được hàng triệu độc giả ái mộ</p>
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-sm space-y-6">
+          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-violet-500 text-white flex items-center justify-center shadow-md shadow-violet-500/20">
+                <PenLine className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-xl sm:text-2xl font-black text-slate-900">Tác Giả Nổi Bật</h2>
+                <p className="text-xs text-slate-500">Gặp gỡ các cây bút hàng đầu được hàng triệu độc giả ái mộ</p>
+              </div>
             </div>
-            <Link to="/authors" className="text-xs font-bold text-sky-400 hover:underline">
+            <Link to="/authors" className="text-xs font-bold text-sky-600 hover:underline">
               Xem tất cả tác giả &rarr;
             </Link>
           </div>
@@ -428,9 +471,9 @@ export default function HomePage() {
               <Link
                 key={author.id}
                 to={`/authors/${author.slug}`}
-                className="group p-5 rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 hover:border-sky-500 transition-all flex items-center gap-4"
+                className="group p-4 rounded-2xl bg-slate-50 hover:bg-sky-50 border border-slate-200/80 hover:border-sky-300 transition-all flex items-center gap-4"
               >
-                <div className="w-14 h-14 rounded-full overflow-hidden bg-slate-700 border-2 border-sky-400 flex-shrink-0 group-hover:scale-105 transition-transform">
+                <div className="w-14 h-14 rounded-full overflow-hidden bg-slate-200 ring-2 ring-white shadow-sm flex-shrink-0 group-hover:scale-105 transition-transform">
                   <img
                     src={author.avatarUrl}
                     alt={author.name}
@@ -438,16 +481,25 @@ export default function HomePage() {
                   />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-white group-hover:text-sky-400 transition-colors">
+                  <h4 className="text-sm font-bold text-slate-800 group-hover:text-sky-600 transition-colors">
                     {author.name}
                   </h4>
-                  <span className="text-xs text-sky-300 font-medium">Khám phá các tác phẩm &rarr;</span>
+                  <span className="text-xs text-slate-500 group-hover:text-sky-600 font-medium transition-colors">
+                    Khám phá các tác phẩm &rarr;
+                  </span>
                 </div>
               </Link>
             ))}
           </div>
         </div>
       </section>
+
+      {/* 7. SÁCH BẠN ĐÃ XEM GẦN ĐÂY (DẢI GỌN CUỐI TRANG) */}
+      {recentlyViewedBooks.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4">
+          <RecentlyViewedStrip books={recentlyViewedBooks} />
+        </section>
+      )}
     </div>
   );
 }

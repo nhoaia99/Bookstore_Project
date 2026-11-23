@@ -7,6 +7,8 @@ import be.web_ban_sach.dto.response.BookDetailResponse;
 import be.web_ban_sach.dto.response.BookSummaryResponse;
 import be.web_ban_sach.dto.response.PageResponse;
 
+import java.util.List;
+
 /**
  * Interface nghiệp vụ quản lý sách, bộ lọc tìm kiếm và cập nhật dữ liệu liên kết.
  */
@@ -51,4 +53,10 @@ public interface BookService {
      * Thay đổi trạng thái hiển thị của sách (published, hidden, draft).
      */
     BookDetailResponse updateBookStatus(Long id, String status);
+
+    /**
+     * Lấy tóm tắt các sách đang mở bán theo danh sách ID, giữ nguyên thứ tự ID truyền vào
+     * (dùng cho các khối gợi ý sách đã được xếp hạng sẵn).
+     */
+    List<BookSummaryResponse> getPublishedSummariesByIds(List<Long> ids);
 }
