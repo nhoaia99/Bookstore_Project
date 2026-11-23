@@ -294,9 +294,10 @@ export function CartProvider({ children }) {
   };
 
   // Lưu thông tin đơn đặt hàng
-  const saveCompletedOrder = (orderData) => {
+  // keepCart: true khi đơn "Mua ngay" (từ chatbot) — chỉ mua đúng các sách đó, không xóa giỏ hàng
+  const saveCompletedOrder = (orderData, { keepCart = false } = {}) => {
     setLastOrder(orderData);
-    clearCart();
+    if (!keepCart) clearCart();
   };
 
   return (

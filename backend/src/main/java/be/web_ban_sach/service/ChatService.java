@@ -50,7 +50,8 @@ public class ChatService {
             + "Bạn CHỈ trả lời các câu hỏi liên quan đến sách, tác giả, văn học và dịch vụ của BookStore. Nếu khách hỏi chủ đề không liên quan (toán học, viết code, nấu ăn, chính trị...), hãy từ chối lịch sự và gợi ý khách hỏi về sách."
             + "Bạn KHÔNG có dữ liệu thời gian thực (thời tiết, giá vàng, tin tức, tỷ số): nếu được hỏi, hãy nói thật là "
             + "bạn không xem được thông tin trực tiếp và gợi ý khách tra cứu nguồn phù hợp, tuyệt đối không bịa số liệu. "
-            + "Bạn KHÔNG thể đặt hàng, giữ hàng hay ghi nhận đơn. Nếu khách muốn mua, hãy hướng dẫn bấm vào thẻ sách để mở trang chi tiết và thêm vào giỏ hàng. "
+            + "Bạn không tự xác nhận hay hủy đơn. Nếu khách muốn mua, hãy mời khách nhắn \"Đặt mua\" kèm tên sách (hoặc bấm nút Đặt mua trên thẻ sách), "
+            + "hệ thống sẽ hiện phiếu đặt hàng để khách xác nhận. "
             + "Khi tin nhắn có phần [Dữ liệu cửa hàng]: chỉ nhắc đến các cuốn sách trong đó, giá phải đúng như danh sách, "
             + "không bịa sách, giá hay nội dung; thiếu thông tin thì nói chưa có thông tin. "
             + "Nếu khách hỏi cuốn nào rẻ nhất, nên mua cuốn nào, hãy chọn rõ ràng một cuốn kèm lý do ngắn. "
@@ -72,6 +73,7 @@ public class ChatService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final SupportChatSessionService supportSessionService;
+    private final ChatOrderIntentService chatOrderIntentService;
 
     @Value("${gemini.api.key}")
     private String geminiApiKey;
@@ -169,6 +171,19 @@ public class ChatService {
             }
         }
         return fallback;
+    }
+
+    /** Các sách bot đã gợi ý trong lịch sử, tin mới nhất trước, không trùng (dùng để hiểu "đặt cuốn này") */
+    private List<Long> recentBotBookIds(List<HistoryItem> history) {
+        java.util.LinkedHashSet<Long> ids = new java.util.LinkedHashSet<>();
+        for (int i = history.size() - 1; i >= 0; i--) {
+            HistoryItem h = history.get(i);
+            if ("bot".equals(h.role()) && h.bookIds() != null) {
+                ids.addAll(h.bookIds());
+                if (ids.size() >= 8) break;
+            }
+        }
+        return new ArrayList<>(ids);
     }
 
     /** Câu xã giao ngắn: không cần tìm sách. */
@@ -502,6 +517,25 @@ public class ChatService {
                 }
 
                 List<HistoryItem> history = cleanHistory(rawHistory);
+
+                // Khách muốn đặt mua: lập đơn nháp, trả phiếu xác nhận thay vì hỏi AI
+                ChatOrderIntentService.OrderIntentResult order =
+                        chatOrderIntentService.detect(userMessage, recentBotBookIds(history));
+                if (order != null) {
+                    sendEvent(emitter, "token", Map.of("t", order.reply()));
+                    if (!order.candidates().isEmpty()) {
+                        sendEvent(emitter, "books", order.candidates());
+                    }
+                    if (!order.draftItems().isEmpty()) {
+                        sendEvent(emitter, "order_draft", Map.of("items", order.draftItems()));
+                    }
+                    supportSessionService.recordBotMessage(session.getSessionId(), order.reply(),
+                            order.draftItems().isEmpty() ? order.candidates() : order.draftItems());
+                    sendEvent(emitter, "done", Map.of());
+                    emitter.complete();
+                    return;
+                }
+
                 Retrieval retrieval = retrieve(userMessage, history);
                 long t1 = System.currentTimeMillis();
 
@@ -623,6 +657,21 @@ public class ChatService {
         }
 
         List<HistoryItem> history = cleanHistory(rawHistory);
+
+        ChatOrderIntentService.OrderIntentResult order =
+                chatOrderIntentService.detect(userMessage, recentBotBookIds(history));
+        if (order != null) {
+            supportSessionService.recordBotMessage(session.getSessionId(), order.reply(),
+                    order.draftItems().isEmpty() ? order.candidates() : order.draftItems());
+            Map<String, Object> result = new HashMap<>();
+            result.put("reply", order.reply());
+            result.put("books", order.candidates());
+            if (!order.draftItems().isEmpty()) {
+                result.put("orderDraft", Map.of("items", order.draftItems()));
+            }
+            return result;
+        }
+
         Retrieval retrieval = retrieve(userMessage, history);
         String reply = null;
         boolean isKeyConfigured = geminiApiKey != null && !geminiApiKey.isBlank();

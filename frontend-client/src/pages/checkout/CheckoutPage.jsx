@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   MapPin,
   CreditCard,
@@ -18,6 +18,17 @@ import { useAuth } from '../../context/AuthContext';
 import userAddressService from '../../services/userAddressService';
 import orderService from '../../services/orderService';
 import { trackUserAction } from '../../services/userTracker';
+import couponService from '../../services/couponService';
+
+/** Số tiền giảm của mã theo tạm tính (cùng công thức với CartContext) */
+const calcCouponDiscount = (coupon, subtotal) => {
+  if (!coupon || subtotal < Number(coupon.minOrderValue || 0)) return 0;
+  if (coupon.discountType === 'percentage') {
+    const value = Math.round((subtotal * Number(coupon.discountValue)) / 100);
+    return coupon.maxDiscountAmount ? Math.min(value, Number(coupon.maxDiscountAmount)) : value;
+  }
+  return Math.min(Number(coupon.discountValue || 0), subtotal);
+};
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
@@ -28,10 +39,53 @@ export default function CheckoutPage() {
     totalAmount,
     shippingFee,
     discountAmount,
-    grandTotal,
     appliedCoupon,
     saveCompletedOrder,
   } = useCart();
+
+  // ===== CHẾ ĐỘ "MUA NGAY" (mở từ chatbot): chỉ thanh toán đúng các sách được truyền sang, giỏ hàng giữ nguyên =====
+  const location = useLocation();
+  // Danh sách sách nằm trong location.state (React Router giữ nguyên khi F5), không lưu sang nơi khác
+  // để lần sau thanh toán từ giỏ hàng không bị lẫn đơn Mua ngay cũ.
+  const [buyNowItems] = useState(() => {
+    const fromState = location.state?.buyNowItems;
+    return Array.isArray(fromState) && fromState.length > 0 ? fromState : null;
+  });
+  const isBuyNow = !!buyNowItems;
+
+  // Mã giảm giá riêng cho đơn Mua ngay (mã trong giỏ hàng áp cho giỏ, không áp sang đây)
+  const [buyNowCoupon, setBuyNowCoupon] = useState(null);
+  const [couponInput, setCouponInput] = useState('');
+  const [couponMessage, setCouponMessage] = useState('');
+
+  const orderItems = isBuyNow ? buyNowItems : cartItems;
+  const orderCount = isBuyNow ? buyNowItems.reduce((n, it) => n + it.quantity, 0) : totalCount;
+  const orderSubtotal = isBuyNow
+    ? buyNowItems.reduce((sum, it) => sum + it.salePrice * it.quantity, 0)
+    : totalAmount;
+  const orderShippingFee = isBuyNow ? (orderSubtotal >= 250000 ? 0 : 30000) : shippingFee;
+  const orderCoupon = isBuyNow ? buyNowCoupon : appliedCoupon;
+  const orderDiscount = isBuyNow ? calcCouponDiscount(buyNowCoupon, orderSubtotal) : discountAmount;
+  const orderGrandTotal = Math.max(0, orderSubtotal + orderShippingFee - orderDiscount);
+
+  const handleApplyBuyNowCoupon = async () => {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) return;
+    setCouponMessage('');
+    try {
+      const res = await couponService.validateCoupon(code, orderSubtotal);
+      if (res?.valid && res.coupon) {
+        setBuyNowCoupon(res.coupon);
+        setCouponMessage(`Đã áp dụng mã ${res.coupon.code}.`);
+      } else {
+        setBuyNowCoupon(null);
+        setCouponMessage(res?.message || 'Mã giảm giá không hợp lệ.');
+      }
+    } catch (err) {
+      setBuyNowCoupon(null);
+      setCouponMessage(err?.response?.data?.message || 'Mã giảm giá không tồn tại hoặc đã hết hạn.');
+    }
+  };
 
   // Mode chọn địa chỉ: 'saved' (từ sổ địa chỉ) hoặc 'new' (nhập mới)
   const [addressMode, setAddressMode] = useState('saved');
@@ -61,13 +115,14 @@ export default function CheckoutPage() {
   // Ghi nhận hành vi bắt đầu quá trình đặt hàng (CHECKOUT_START)
   const hasTrackedCheckoutRef = useRef(false);
   useEffect(() => {
-    if (isAuthenticated && cartItems && cartItems.length > 0 && !hasTrackedCheckoutRef.current) {
+    if (isAuthenticated && orderItems && orderItems.length > 0 && !hasTrackedCheckoutRef.current) {
       hasTrackedCheckoutRef.current = true;
       trackUserAction('CHECKOUT_START', null, {
-        itemCount: cartItems.length,
-        totalAmount: grandTotal,
+        itemCount: orderItems.length,
+        totalAmount: orderGrandTotal,
+        buyNow: isBuyNow,
         action: 'Bắt đầu quá trình đặt hàng và thanh toán',
-        items: cartItems.map((item) => ({
+        items: orderItems.map((item) => ({
           bookId: item.bookId || item.id,
           title: item.title,
           quantity: item.quantity,
@@ -75,7 +130,7 @@ export default function CheckoutPage() {
         })),
       });
     }
-  }, [isAuthenticated, cartItems, grandTotal]);
+  }, [isAuthenticated, orderItems, orderGrandTotal, isBuyNow]);
 
   useEffect(() => {
     const fetchAddresses = async () => {
@@ -109,7 +164,7 @@ export default function CheckoutPage() {
 
   // Phụ thu nếu chọn giao hàng hỏa tốc
   const deliveryExtraFee = formData.deliveryMethod === 'express' ? 25000 : 0;
-  const finalPaymentTotal = grandTotal + deliveryExtraFee;
+  const finalPaymentTotal = orderGrandTotal + deliveryExtraFee;
 
   // Chọn từ sổ địa chỉ đã lưu
   const handleSelectSavedAddress = (addr) => {
@@ -173,8 +228,8 @@ export default function CheckoutPage() {
         shippingAddress: fullShippingAddress,
         paymentMethod: formData.paymentMethod,
         customerNotes: formData.customerNotes,
-        couponCode: appliedCoupon ? appliedCoupon.code : null,
-        items: cartItems.map((item) => ({
+        couponCode: orderCoupon && orderDiscount > 0 ? orderCoupon.code : null,
+        items: orderItems.map((item) => ({
           bookId: item.id,
           quantity: item.quantity,
         })),
@@ -194,12 +249,13 @@ export default function CheckoutPage() {
         customerNotes: formData.customerNotes,
         paymentMethod: formData.paymentMethod,
         deliveryMethod: formData.deliveryMethod,
-        subtotal: totalAmount,
-        shippingFee: shippingFee + deliveryExtraFee,
-        discountAmount: discountAmount,
+        subtotal: orderSubtotal,
+        shippingFee: orderShippingFee + deliveryExtraFee,
+        discountAmount: orderDiscount,
         totalAmount: finalPaymentTotal,
-        items: cartItems,
-      });
+        items: orderItems,
+      }, { keepCart: isBuyNow });
+
 
       if (formData.paymentMethod === 'vnpay' && paymentUrl) {
         window.location.href = paymentUrl;
@@ -234,7 +290,7 @@ export default function CheckoutPage() {
     );
   }
 
-  if (cartItems.length === 0) {
+  if (orderItems.length === 0) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center font-sans">
         <h2 className="text-xl font-bold text-slate-800 mb-4">Không có sản phẩm trong giỏ để thanh toán</h2>
@@ -248,16 +304,33 @@ export default function CheckoutPage() {
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 font-sans space-y-6">
       {/* Nút quay lại */}
-      <Link
-        to="/cart"
-        className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-sky-600 transition-colors"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" /> Quay lại giỏ hàng
-      </Link>
+      {isBuyNow ? (
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-sky-600 transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> Quay lại
+        </button>
+      ) : (
+        <Link
+          to="/cart"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-sky-600 transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> Quay lại giỏ hàng
+        </Link>
+      )}
 
-      <h1 className="text-2xl sm:text-3xl font-black text-slate-900">
-        Thanh Toán Đơn Hàng
-      </h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl sm:text-3xl font-black text-slate-900">
+          Thanh Toán Đơn Hàng
+        </h1>
+        {isBuyNow && (
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+            Mua ngay · giỏ hàng của bạn được giữ nguyên
+          </span>
+        )}
+      </div>
 
       <form onSubmit={handleConfirmOrder}>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -443,7 +516,7 @@ export default function CheckoutPage() {
                     </div>
                   </div>
                   <span className="font-bold text-emerald-600">
-                    {shippingFee === 0 ? 'Miễn phí' : `${shippingFee.toLocaleString('vi-VN')} đ`}
+                    {orderShippingFee === 0 ? 'Miễn phí' : `${orderShippingFee.toLocaleString('vi-VN')} đ`}
                   </span>
                 </label>
 
@@ -571,12 +644,12 @@ export default function CheckoutPage() {
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-4">
               <h3 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center justify-between">
                 <span>Đơn Hàng Của Bạn</span>
-                <span className="text-xs text-slate-400 font-normal">({totalCount} cuốn)</span>
+                <span className="text-xs text-slate-400 font-normal">({orderCount} cuốn)</span>
               </h3>
 
               {/* Danh sách sách trong đơn */}
               <div className="max-h-64 overflow-y-auto space-y-3 pr-1 text-xs divide-y divide-slate-100">
-                {cartItems.map((item) => (
+                {orderItems.map((item) => (
                   <div key={item.id} className="pt-2 first:pt-0 flex items-center gap-3">
                     <img
                       src={item.imageUrl}
@@ -601,24 +674,56 @@ export default function CheckoutPage() {
                 <div className="flex justify-between text-slate-600">
                   <span>Tạm tính tiền sách:</span>
                   <span className="font-semibold text-slate-800">
-                    {totalAmount.toLocaleString('vi-VN')} đ
+                    {orderSubtotal.toLocaleString('vi-VN')} đ
                   </span>
                 </div>
 
-                {discountAmount > 0 && (
+                {/* Ô mã giảm giá riêng cho đơn Mua ngay */}
+                {isBuyNow && (
+                  <div className="space-y-1">
+                    <div className="flex gap-2">
+                      <input
+                        value={couponInput}
+                        onChange={(e) => setCouponInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyBuyNowCoupon();
+                          }
+                        }}
+                        placeholder="Mã giảm giá"
+                        aria-label="Mã giảm giá"
+                        className="flex-1 min-w-0 px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500 uppercase"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyBuyNowCoupon}
+                        disabled={!couponInput.trim()}
+                        className="px-3 py-2 rounded-xl border border-sky-300 text-sky-600 font-bold hover:bg-sky-50 cursor-pointer disabled:opacity-40"
+                      >
+                        Áp dụng
+                      </button>
+                    </div>
+                    {couponMessage && (
+                      <p className={buyNowCoupon ? 'text-emerald-600' : 'text-amber-600'}>{couponMessage}</p>
+                    )}
+                  </div>
+                )}
+
+                {orderDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-bold">
-                    <span>Mã giảm giá ({appliedCoupon?.code}):</span>
-                    <span>-{discountAmount.toLocaleString('vi-VN')} đ</span>
+                    <span>Mã giảm giá ({orderCoupon?.code}):</span>
+                    <span>-{orderDiscount.toLocaleString('vi-VN')} đ</span>
                   </div>
                 )}
 
                 <div className="flex justify-between text-slate-600">
                   <span>Phí giao hàng ({formData.deliveryMethod === 'express' ? 'Hỏa tốc' : 'Tiêu chuẩn'}):</span>
                   <span className="font-semibold text-slate-800">
-                    {shippingFee + deliveryExtraFee === 0 ? (
+                    {orderShippingFee + deliveryExtraFee === 0 ? (
                       <span className="text-emerald-600 font-bold">Miễn phí</span>
                     ) : (
-                      `${(shippingFee + deliveryExtraFee).toLocaleString('vi-VN')} đ`
+                      `${(orderShippingFee + deliveryExtraFee).toLocaleString('vi-VN')} đ`
                     )}
                   </span>
                 </div>

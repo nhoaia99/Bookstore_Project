@@ -76,7 +76,7 @@ export const requestStaffSupportApi = async () => {
 };
 
 // Bản stream. history: [{ role: 'user' | 'bot', text, bookIds }]
-export const streamChatMessage = async (message, history, { onBooks, onToken, onStaffMode, onDone }) => {
+export const streamChatMessage = async (message, history, { onBooks, onToken, onStaffMode, onOrderDraft, onDone }) => {
     const sessionId = getOrCreateChatSessionId();
     const { customerName, customerEmail } = getCurrentCustomerInfo();
 
@@ -105,6 +105,7 @@ export const streamChatMessage = async (message, history, { onBooks, onToken, on
         if (event === 'books') onBooks?.(parsed);
         else if (event === 'token') onToken?.(parsed.t);
         else if (event === 'staff_mode') onStaffMode?.(parsed);
+        else if (event === 'order_draft') onOrderDraft?.(parsed);
         else if (event === 'done') onDone?.();
     };
 
