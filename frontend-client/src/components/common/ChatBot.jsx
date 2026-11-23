@@ -9,6 +9,7 @@ import {
     requestStaffSupportApi
 } from '../../services/chatService';
 import ChatOrderCard from './ChatOrderCard';
+import ChatOrderStatus from './ChatOrderStatus';
 
 const STORAGE_KEY = 'bookstore_chat_messages';
 const MAX_STORED = 60;
@@ -24,7 +25,7 @@ const SUGGESTIONS = [
     'Gợi ý sách hay để đọc',
     'Tìm sách về lập trình',
     'Sách thiếu nhi bán chạy',
-    'Có sách nào giảm giá không?'
+    'Tra cứu đơn hàng của tôi'
 ];
 
 const loadMessages = () => {
@@ -238,6 +239,9 @@ export default function ChatBot() {
                     setMessages((prev) =>
                         prev.map((m) => (m.id === botMsgId ? { ...m, text: m.text + text } : m))
                     );
+                },
+                onOrders: (orders) => {
+                    setMessages((prev) => prev.map((m) => (m.id === botMsgId ? { ...m, orders } : m)));
                 },
                 onOrderDraft: (draft) => {
                     setMessages((prev) =>
@@ -503,6 +507,9 @@ export default function ChatBot() {
                                             ))}
                                         </div>
                                     )}
+
+                                    {/* Kết quả tra cứu đơn hàng */}
+                                    {!isUser && msg.orders?.length > 0 && <ChatOrderStatus orders={msg.orders} />}
 
                                     {/* Phiếu đặt hàng khi khách gõ "đặt mua ..." */}
                                     {!isUser && msg.orderDraft && (

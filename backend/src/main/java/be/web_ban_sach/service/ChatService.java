@@ -74,6 +74,7 @@ public class ChatService {
     private final TransactionTemplate transactionTemplate;
     private final SupportChatSessionService supportSessionService;
     private final ChatOrderIntentService chatOrderIntentService;
+    private final ChatOrderLookupService chatOrderLookupService;
 
     @Value("${gemini.api.key}")
     private String geminiApiKey;
@@ -491,12 +492,17 @@ public class ChatService {
         }
     }
 
+    /**
+     * @param userId ID khách đã đăng nhập, lấy từ token ở Controller (null nếu khách vãng lai).
+     *               Không dùng customerEmail để xác định khách vì giá trị đó do trình duyệt tự gửi.
+     */
     public void streamChat(
             String sessionId,
             String customerName,
             String customerEmail,
             String userMessage,
             List<HistoryItem> rawHistory,
+            Long userId,
             SseEmitter emitter) {
         executor.execute(() -> {
             try {
@@ -517,6 +523,19 @@ public class ChatService {
                 }
 
                 List<HistoryItem> history = cleanHistory(rawHistory);
+
+                // Khách hỏi về đơn hàng: tra cứu trực tiếp (theo tài khoản hoặc mã đơn + SĐT), không hỏi AI
+                ChatOrderLookupService.LookupResult lookup = chatOrderLookupService.detect(userMessage, userId);
+                if (lookup != null) {
+                    sendEvent(emitter, "token", Map.of("t", lookup.reply()));
+                    if (!lookup.orders().isEmpty()) {
+                        sendEvent(emitter, "orders", lookup.orders());
+                    }
+                    supportSessionService.recordBotMessage(session.getSessionId(), lookup.reply(), List.of());
+                    sendEvent(emitter, "done", Map.of());
+                    emitter.complete();
+                    return;
+                }
 
                 // Khách muốn đặt mua: lập đơn nháp, trả phiếu xác nhận thay vì hỏi AI
                 ChatOrderIntentService.OrderIntentResult order =
@@ -644,7 +663,8 @@ public class ChatService {
             String customerName,
             String customerEmail,
             String userMessage,
-            List<HistoryItem> rawHistory) {
+            List<HistoryItem> rawHistory,
+            Long userId) {
         SupportChatSessionService.SupportSession session =
                 supportSessionService.recordUserMessage(sessionId, customerName, customerEmail, userMessage);
 
@@ -657,6 +677,16 @@ public class ChatService {
         }
 
         List<HistoryItem> history = cleanHistory(rawHistory);
+
+        ChatOrderLookupService.LookupResult lookup = chatOrderLookupService.detect(userMessage, userId);
+        if (lookup != null) {
+            supportSessionService.recordBotMessage(session.getSessionId(), lookup.reply(), List.of());
+            Map<String, Object> result = new HashMap<>();
+            result.put("reply", lookup.reply());
+            result.put("books", List.of());
+            result.put("orders", lookup.orders());
+            return result;
+        }
 
         ChatOrderIntentService.OrderIntentResult order =
                 chatOrderIntentService.detect(userMessage, recentBotBookIds(history));

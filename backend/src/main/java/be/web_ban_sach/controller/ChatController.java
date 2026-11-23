@@ -1,11 +1,13 @@
 package be.web_ban_sach.controller;
 
+import be.web_ban_sach.security.CustomUserDetails;
 import be.web_ban_sach.service.ChatService;
 import be.web_ban_sach.service.SupportChatSessionService;
 import be.web_ban_sach.service.SupportChatSessionService.SupportSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -36,7 +38,9 @@ public class ChatController {
     ) {}
 
     @PostMapping
-    public ResponseEntity<Map<String, Object>> chatWithAI(@RequestBody ChatRequest request) {
+    public ResponseEntity<Map<String, Object>> chatWithAI(
+            @RequestBody ChatRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
         String message = request.message();
         if (message == null || message.trim().isEmpty()) {
             return ResponseEntity.badRequest().body(Map.<String, Object>of("error", "Tin nhắn không được để trống!"));
@@ -46,12 +50,15 @@ public class ChatController {
                 request.customerName(),
                 request.customerEmail(),
                 message.trim(),
-                request.history()
+                request.history(),
+                userDetails != null ? userDetails.getId() : null
         ));
     }
 
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter chatStream(@RequestBody ChatRequest request) {
+    public SseEmitter chatStream(
+            @RequestBody ChatRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
         String message = request.message();
         SseEmitter emitter = new SseEmitter(60_000L);
         if (message == null || message.trim().isEmpty() || message.length() > 500) {
@@ -64,6 +71,8 @@ public class ChatController {
                 request.customerEmail(),
                 message.trim(),
                 request.history(),
+                // Khách đã đăng nhập xác định bằng token (không tin customerEmail do trình duyệt gửi)
+                userDetails != null ? userDetails.getId() : null,
                 emitter
         );
         return emitter;
