@@ -19,6 +19,7 @@ import userAddressService from '../../services/userAddressService';
 import orderService from '../../services/orderService';
 import { trackUserAction } from '../../services/userTracker';
 import couponService from '../../services/couponService';
+import VietnamAddressSelect from '../../components/common/VietnamAddressSelect';
 
 /** Số tiền giảm của mã theo tạm tính (cùng công thức với CartContext) */
 const calcCouponDiscount = (coupon, subtotal) => {
@@ -202,9 +203,9 @@ export default function CheckoutPage() {
       errs.recipientPhone = 'Số điện thoại không đúng định dạng (10 số).';
     }
 
-    if (!formData.province.trim()) errs.province = 'Vui lòng nhập Tỉnh/Thành phố.';
-    if (!formData.district.trim()) errs.district = 'Vui lòng nhập Quận/Huyện.';
-    if (!formData.ward.trim()) errs.ward = 'Vui lòng nhập Phường/Xã.';
+    // Địa giới mới (từ 01/07/2025) không còn cấp Quận/Huyện nên không bắt buộc district
+    if (!formData.province.trim()) errs.province = 'Vui lòng chọn Tỉnh/Thành phố.';
+    if (!formData.ward.trim()) errs.ward = 'Vui lòng chọn Phường/Xã.';
     if (!formData.streetAddress.trim()) errs.streetAddress = 'Vui lòng nhập số nhà, tên đường cụ thể.';
 
     setErrors(errs);
@@ -221,7 +222,11 @@ export default function CheckoutPage() {
     setIsSubmitting(true);
 
     try {
-      const fullShippingAddress = `${formData.streetAddress}, ${formData.ward}, ${formData.district}, ${formData.province}`;
+      // Bỏ qua phần trống (quận/huyện chỉ còn ở các địa chỉ cũ đã lưu)
+      const fullShippingAddress = [formData.streetAddress, formData.ward, formData.district, formData.province]
+        .map((part) => (part || '').trim())
+        .filter(Boolean)
+        .join(', ');
       const payload = {
         recipientName: formData.recipientName.trim(),
         recipientPhone: formData.recipientPhone.trim(),
@@ -429,39 +434,21 @@ export default function CheckoutPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Tỉnh / Thành *</label>
-                    <input
-                      type="text"
-                      name="province"
-                      value={formData.province}
-                      onChange={handleInputChange}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Quận / Huyện *</label>
-                    <input
-                      type="text"
-                      name="district"
-                      value={formData.district}
-                      onChange={handleInputChange}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Phường / Xã *</label>
-                  <input
-                    type="text"
-                    name="ward"
-                    value={formData.ward}
-                    onChange={handleInputChange}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500"
-                  />
-                </div>
+                {/* Tỉnh/Thành → Phường/Xã theo địa giới mới (không còn cấp Quận/Huyện) */}
+                <VietnamAddressSelect
+                  province={formData.province}
+                  ward={formData.ward}
+                  errors={{ province: errors.province, ward: errors.ward }}
+                  onChange={({ province, ward }) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      province,
+                      ward,
+                      // đổi tỉnh/xã thì bỏ quận/huyện cũ (nếu đang lấy từ địa chỉ đã lưu kiểu cũ)
+                      district: province === prev.province && ward === prev.ward ? prev.district : '',
+                    }))
+                  }
+                />
 
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Số nhà, tên đường cụ thể *</label>
@@ -470,8 +457,13 @@ export default function CheckoutPage() {
                     name="streetAddress"
                     value={formData.streetAddress}
                     onChange={handleInputChange}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500"
+                    placeholder="Ví dụ: 123 Lê Lợi"
+                    className={`w-full px-3 py-2 border rounded-xl outline-none transition-colors ${errors.streetAddress ? 'border-rose-500' : 'border-slate-200 focus:border-sky-500'
+                      }`}
                   />
+                  {errors.streetAddress && (
+                    <p className="text-rose-600 text-[11px] mt-1">{errors.streetAddress}</p>
+                  )}
                 </div>
 
                 <div>
