@@ -37,6 +37,12 @@ public class CheckoutRequest {
     private String couponCode;
 
     /**
+     * Phương thức giao hàng: "standard" (mặc định) hoặc "express" (hỏa tốc 2 giờ, +25.000đ,
+     * chỉ áp dụng nội thành Hà Nội và TP.HCM).
+     */
+    private String deliveryMethod;
+
+    /**
      * Danh sách sản phẩm mua ngay (nếu mua trực tiếp không qua giỏ hàng).
      * Nếu để trống, hệ thống sẽ tự động lấy toàn bộ sản phẩm đang có trong Giỏ hàng của user.
      */
