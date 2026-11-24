@@ -8,6 +8,7 @@ import {
     fetchChatSessionState,
     requestStaffSupportApi
 } from '../../services/chatService';
+import ChatOrderCard from './ChatOrderCard';
 
 const STORAGE_KEY = 'bookstore_chat_messages';
 const MAX_STORED = 60;
@@ -208,7 +209,7 @@ export default function ChatBot() {
             .map((m) => ({
                 role: m.sender === 'user' ? 'user' : 'bot',
                 text: m.text,
-                bookIds: (m.books || []).map((b) => b.id)
+                bookIds: [...(m.orderDraft?.items || []), ...(m.books || [])].map((b) => b.id)
             }));
 
         const userMsgId = Date.now();
@@ -236,6 +237,13 @@ export default function ChatBot() {
                 onToken: (text) => {
                     setMessages((prev) =>
                         prev.map((m) => (m.id === botMsgId ? { ...m, text: m.text + text } : m))
+                    );
+                },
+                onOrderDraft: (draft) => {
+                    setMessages((prev) =>
+                        prev.map((m) =>
+                            m.id === botMsgId ? { ...m, orderDraft: { items: draft.items || [], status: 'draft' } } : m
+                        )
                     );
                 },
                 onStaffMode: (info) => {
@@ -267,6 +275,13 @@ export default function ChatBot() {
         } finally {
             setIsLoading(false);
         }
+    };
+
+    // Cập nhật trạng thái phiếu đặt hàng trong tin nhắn (đã đặt / đã hủy) để lưu lại khi tải lại trang
+    const updateOrderDraft = (msgId, patch) => {
+        setMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, orderDraft: { ...m.orderDraft, ...patch } } : m))
+        );
     };
 
     const handleSend = () => sendMessage(input);
@@ -455,28 +470,47 @@ export default function ChatBot() {
                                     {!isUser && msg.books?.length > 0 && (
                                         <div className="flex flex-col gap-2 w-full">
                                             {msg.books.map((book) => (
-                                                <Link
+                                                <div
                                                     key={book.id}
-                                                    to={`/books/${book.slug}`}
-                                                    className="cb-book flex items-center gap-3 bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-md hover:-translate-y-0.5 rounded-xl p-2 shadow-sm transition-all duration-200"
+                                                    className="cb-book flex items-center gap-2 bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-md rounded-xl p-2 shadow-sm transition-all duration-200"
                                                 >
-                                                    {book.imageUrl ? (
-                                                        <img
-                                                            src={book.imageUrl}
-                                                            alt={book.title}
-                                                            className="w-12 h-16 object-cover rounded-md bg-slate-100 shrink-0"
-                                                        />
-                                                    ) : (
-                                                        <div className="w-12 h-16 rounded-md bg-slate-100 flex items-center justify-center text-xl shrink-0">📖</div>
+                                                    <Link to={`/books/${book.slug}`} className="flex items-center gap-3 flex-1 min-w-0">
+                                                        {book.imageUrl ? (
+                                                            <img
+                                                                src={book.imageUrl}
+                                                                alt={book.title}
+                                                                className="w-12 h-16 object-cover rounded-md bg-slate-100 shrink-0"
+                                                            />
+                                                        ) : (
+                                                            <div className="w-12 h-16 rounded-md bg-slate-100 flex items-center justify-center text-xl shrink-0">📖</div>
+                                                        )}
+                                                        <div className="min-w-0">
+                                                            <p className="text-xs font-semibold text-slate-800 line-clamp-2">{book.title}</p>
+                                                            <p className="text-xs text-indigo-600 font-medium mt-1">{formatPrice(book.price)}</p>
+                                                        </div>
+                                                    </Link>
+                                                    {!isStaff && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => sendMessage(`Đặt mua ${book.title}`)}
+                                                            disabled={isLoading}
+                                                            className="shrink-0 text-[11px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                                                        >
+                                                            Đặt mua
+                                                        </button>
                                                     )}
-                                                    <div className="min-w-0">
-                                                        <p className="text-xs font-semibold text-slate-800 line-clamp-2">{book.title}</p>
-                                                        <p className="text-xs text-indigo-600 font-medium mt-1">{formatPrice(book.price)}</p>
-                                                    </div>
-                                                    <span className="ml-auto text-slate-300 text-sm shrink-0">›</span>
-                                                </Link>
+                                                </div>
                                             ))}
                                         </div>
+                                    )}
+
+                                    {/* Phiếu đặt hàng khi khách gõ "đặt mua ..." */}
+                                    {!isUser && msg.orderDraft && (
+                                        <ChatOrderCard
+                                            draft={msg.orderDraft}
+                                            onUpdate={(patch) => updateOrderDraft(msg.id, patch)}
+                                            onOpenCheckout={closeChat}
+                                        />
                                     )}
                                 </div>
                             );
