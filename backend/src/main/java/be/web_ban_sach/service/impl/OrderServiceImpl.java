@@ -48,6 +48,21 @@ public class OrderServiceImpl implements OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderServiceImpl.class);
 
+    /** Giao hỏa tốc 2 giờ: phụ phí và khu vực áp dụng (khớp với trang thanh toán) */
+    private static final String EXPRESS_DELIVERY = "express";
+    private static final BigDecimal EXPRESS_DELIVERY_FEE = BigDecimal.valueOf(25000);
+    private static final String EXPRESS_NOTE_TAG = "[GIAO HỎA TỐC 2H]";
+
+    /** Địa chỉ thuộc Hà Nội hoặc TP.HCM (so khớp không dấu, chấp nhận "TP.HCM", "Sài Gòn") */
+    private static boolean isExpressDeliveryArea(String address) {
+        if (!StringUtils.hasText(address)) return false;
+        String a = java.text.Normalizer.normalize(address.toLowerCase(), java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .replace('đ', 'd')
+                .replaceAll("[^a-z0-9]+", " ");
+        return a.contains("ha noi") || a.contains("ho chi minh") || a.contains("hcm") || a.contains("sai gon");
+    }
+
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final BookRepository bookRepository;
@@ -86,6 +101,12 @@ public class OrderServiceImpl implements OrderService {
             throw new BadRequestException("Không có sản phẩm nào trong đơn hàng. Vui lòng chọn sản phẩm trước khi thanh toán!");
         }
 
+        // Giao hỏa tốc: kiểm tra khu vực trước khi trừ tồn kho
+        boolean isExpressDelivery = EXPRESS_DELIVERY.equalsIgnoreCase(request.getDeliveryMethod());
+        if (isExpressDelivery && !isExpressDeliveryArea(request.getShippingAddress())) {
+            throw new BadRequestException("Giao hỏa tốc 2 giờ chỉ áp dụng cho địa chỉ nội thành Hà Nội và TP.HCM!");
+        }
+
         // 2. Kiểm tra tồn kho và chuẩn bị danh sách OrderItem
         BigDecimal subtotal = BigDecimal.ZERO;
         List<OrderItem> orderItems = new ArrayList<>();
@@ -119,6 +140,10 @@ public class OrderServiceImpl implements OrderService {
 
         // 3. Tính phí vận chuyển (Đơn >= 250.000đ được FreeShip đồng bộ với FE, ngược lại tính phí 30.000đ)
         BigDecimal shippingFee = subtotal.compareTo(BigDecimal.valueOf(250000)) >= 0 ? BigDecimal.ZERO : BigDecimal.valueOf(30000);
+        // Giao hỏa tốc cộng thêm phụ phí (kể cả khi đơn được miễn phí giao tiêu chuẩn), khớp với trang thanh toán
+        if (isExpressDelivery) {
+            shippingFee = shippingFee.add(EXPRESS_DELIVERY_FEE);
+        }
 
         // 4. Kiểm tra và tính toán chính xác mã giảm giá (Coupon) nếu có
         BigDecimal discountAmount = BigDecimal.ZERO;
@@ -184,7 +209,10 @@ public class OrderServiceImpl implements OrderService {
                 .paymentMethod(request.getPaymentMethod())
                 .paymentStatus(PaymentStatus.unpaid)
                 .orderStatus(OrderStatus.pending)
-                .customerNotes(request.getCustomerNotes())
+                // Ghi rõ đơn giao hỏa tốc để nhân viên ưu tiên xử lý (bảng orders chưa có cột riêng cho phương thức giao)
+                .customerNotes(isExpressDelivery
+                        ? EXPRESS_NOTE_TAG + (StringUtils.hasText(request.getCustomerNotes()) ? " " + request.getCustomerNotes().trim() : "")
+                        : request.getCustomerNotes())
                 .build();
 
         for (OrderItem oi : orderItems) {

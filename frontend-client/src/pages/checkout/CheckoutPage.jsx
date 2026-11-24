@@ -21,6 +21,17 @@ import { trackUserAction } from '../../services/userTracker';
 import couponService from '../../services/couponService';
 import VietnamAddressSelect from '../../components/common/VietnamAddressSelect';
 
+/** Giao hỏa tốc 2 giờ chỉ áp dụng nội thành Hà Nội & TP.HCM (backend kiểm tra lại theo địa chỉ) */
+const EXPRESS_FEE = 25000;
+const isExpressProvince = (province = '') => {
+  const p = province
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/đ/g, 'd')
+    .toLowerCase();
+  return p.includes('ha noi') || p.includes('ho chi minh') || p.includes('hcm') || p.includes('sai gon');
+};
+
 /** Số tiền giảm của mã theo tạm tính (cùng công thức với CartContext) */
 const calcCouponDiscount = (coupon, subtotal) => {
   if (!coupon || subtotal < Number(coupon.minOrderValue || 0)) return 0;
@@ -164,7 +175,10 @@ export default function CheckoutPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Phụ thu nếu chọn giao hàng hỏa tốc
-  const deliveryExtraFee = formData.deliveryMethod === 'express' ? 25000 : 0;
+  // Chưa chọn tỉnh thì vẫn cho chọn hỏa tốc; đã chọn tỉnh ngoài HN/HCM thì tự về giao tiêu chuẩn
+  const expressAvailable = !formData.province || isExpressProvince(formData.province);
+  const deliveryMethod = expressAvailable ? formData.deliveryMethod : 'standard';
+  const deliveryExtraFee = deliveryMethod === 'express' ? EXPRESS_FEE : 0;
   const finalPaymentTotal = orderGrandTotal + deliveryExtraFee;
 
   // Chọn từ sổ địa chỉ đã lưu
@@ -232,6 +246,7 @@ export default function CheckoutPage() {
         recipientPhone: formData.recipientPhone.trim(),
         shippingAddress: fullShippingAddress,
         paymentMethod: formData.paymentMethod,
+        deliveryMethod,
         customerNotes: formData.customerNotes,
         couponCode: orderCoupon && orderDiscount > 0 ? orderCoupon.code : null,
         items: orderItems.map((item) => ({
@@ -253,7 +268,7 @@ export default function CheckoutPage() {
         shippingAddress: fullShippingAddress,
         customerNotes: formData.customerNotes,
         paymentMethod: formData.paymentMethod,
-        deliveryMethod: formData.deliveryMethod,
+        deliveryMethod,
         subtotal: orderSubtotal,
         shippingFee: orderShippingFee + deliveryExtraFee,
         discountAmount: orderDiscount,
@@ -394,7 +409,7 @@ export default function CheckoutPage() {
                         </div>
                         <p className="text-slate-500">{addr.recipientPhone}</p>
                         <p className="text-slate-600 leading-tight mt-1">
-                          {addr.streetAddress}, {addr.ward}, {addr.district}, {addr.province}
+                          {[addr.streetAddress, addr.ward, addr.district, addr.province].filter(Boolean).join(', ')}
                         </p>
                       </div>
                     ))
@@ -491,14 +506,14 @@ export default function CheckoutPage() {
               </h3>
 
               <div className="space-y-2.5 text-xs">
-                <label className={`flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer transition-all ${formData.deliveryMethod === 'standard' ? 'border-sky-600 bg-sky-50/50' : 'border-slate-200'
+                <label className={`flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer transition-all ${deliveryMethod === 'standard' ? 'border-sky-600 bg-sky-50/50' : 'border-slate-200'
                   }`}>
                   <div className="flex items-center gap-2.5">
                     <input
                       type="radio"
                       name="deliveryMethod"
                       value="standard"
-                      checked={formData.deliveryMethod === 'standard'}
+                      checked={deliveryMethod === 'standard'}
                       onChange={handleInputChange}
                       className="accent-sky-600"
                     />
@@ -512,20 +527,29 @@ export default function CheckoutPage() {
                   </span>
                 </label>
 
-                <label className={`flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer transition-all ${formData.deliveryMethod === 'express' ? 'border-sky-600 bg-sky-50/50' : 'border-slate-200'
+                <label className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${!expressAvailable
+                  ? 'border-slate-200 opacity-50 cursor-not-allowed'
+                  : deliveryMethod === 'express'
+                    ? 'border-sky-600 bg-sky-50/50 cursor-pointer'
+                    : 'border-slate-200 cursor-pointer'
                   }`}>
                   <div className="flex items-center gap-2.5">
                     <input
                       type="radio"
                       name="deliveryMethod"
                       value="express"
-                      checked={formData.deliveryMethod === 'express'}
+                      checked={deliveryMethod === 'express'}
                       onChange={handleInputChange}
+                      disabled={!expressAvailable}
                       className="accent-sky-600"
                     />
                     <div>
                       <p className="font-bold text-slate-800">Giao Hỏa Tốc (2 Giờ)</p>
-                      <p className="text-[11px] text-slate-500">Áp dụng nội thành Hà Nội & TP.HCM</p>
+                      <p className="text-[11px] text-slate-500">
+                        {expressAvailable
+                          ? 'Áp dụng nội thành Hà Nội & TP.HCM'
+                          : `Chưa hỗ trợ giao hỏa tốc tới ${formData.province}`}
+                      </p>
                     </div>
                   </div>
                   <span className="font-bold text-slate-800">+25.000 đ</span>
@@ -710,7 +734,7 @@ export default function CheckoutPage() {
                 )}
 
                 <div className="flex justify-between text-slate-600">
-                  <span>Phí giao hàng ({formData.deliveryMethod === 'express' ? 'Hỏa tốc' : 'Tiêu chuẩn'}):</span>
+                  <span>Phí giao hàng ({deliveryMethod === 'express' ? 'Hỏa tốc' : 'Tiêu chuẩn'}):</span>
                   <span className="font-semibold text-slate-800">
                     {orderShippingFee + deliveryExtraFee === 0 ? (
                       <span className="text-emerald-600 font-bold">Miễn phí</span>

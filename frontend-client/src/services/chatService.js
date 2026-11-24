@@ -1,4 +1,4 @@
-import apiClient from './apiClient';
+import apiClient, { getAccessToken } from './apiClient';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
 const SESSION_KEY = 'bookstore_chat_session_id';
@@ -76,13 +76,22 @@ export const requestStaffSupportApi = async () => {
 };
 
 // Bản stream. history: [{ role: 'user' | 'bot', text, bookIds }]
-export const streamChatMessage = async (message, history, { onBooks, onToken, onStaffMode, onOrderDraft, onDone }) => {
+export const streamChatMessage = async (
+    message,
+    history,
+    { onBooks, onToken, onStaffMode, onOrderDraft, onOrders, onDone }
+) => {
     const sessionId = getOrCreateChatSessionId();
     const { customerName, customerEmail } = getCurrentCustomerInfo();
 
+    // Gửi kèm token để backend biết khách đã đăng nhập (dùng cho tra cứu đơn hàng qua chat)
+    const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
+    const token = getAccessToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+
     const response = await fetch(`${API_BASE}/chat/stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        headers,
         body: JSON.stringify({ sessionId, customerName, customerEmail, message, history }),
     });
     if (!response.ok || !response.body) {
@@ -106,6 +115,7 @@ export const streamChatMessage = async (message, history, { onBooks, onToken, on
         else if (event === 'token') onToken?.(parsed.t);
         else if (event === 'staff_mode') onStaffMode?.(parsed);
         else if (event === 'order_draft') onOrderDraft?.(parsed);
+        else if (event === 'orders') onOrders?.(parsed);
         else if (event === 'done') onDone?.();
     };
 
