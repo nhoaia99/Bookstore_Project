@@ -1,5 +1,4 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
 import {
   MapPin,
   Phone,
@@ -9,21 +8,48 @@ import {
   MessageSquare,
   CheckCircle2,
   AlertCircle,
-  Building2,
-  HelpCircle
 } from 'lucide-react';
 import StaticPageLayout from './StaticPageLayout';
+import contactService from '../../services/contactService';
+import { useAuth } from '../../context/AuthContext';
+
+const EMPTY_FORM = {
+  fullName: '',
+  email: '',
+  phone: '',
+  topic: 'tu-van-sach',
+  message: '',
+  website: '', // ô ẩn chống bot (người dùng thật không thấy, không điền)
+};
 
 export default function ContactPage() {
-  const [formData, setFormData] = useState({
-    fullName: '',
-    email: '',
-    phone: '',
-    topic: 'tu-van-sach',
-    message: '',
+  const { user } = useAuth();
+
+  // Khách đã đăng nhập: điền sẵn họ tên / email / số điện thoại từ tài khoản
+  const prefilledForm = () => ({
+    ...EMPTY_FORM,
+    fullName: user?.fullName || '',
+    email: user?.email || '',
+    phone: user?.phone || '',
   });
 
+  const [formData, setFormData] = useState(prefilledForm);
+  const [prefilledFor, setPrefilledFor] = useState(user?.email || null);
+  if ((user?.email || null) !== prefilledFor) {
+    // vừa đăng nhập / đăng xuất trong lúc đang ở trang: chỉ điền các ô còn trống
+    setPrefilledFor(user?.email || null);
+    if (user) {
+      setFormData((prev) => ({
+        ...prev,
+        fullName: prev.fullName || user.fullName || '',
+        email: prev.email || user.email || '',
+        phone: prev.phone || user.phone || '',
+      }));
+    }
+  }
+
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSent, setIsSent] = useState(false);
 
@@ -52,28 +78,36 @@ export default function ContactPage() {
       errs.message = 'Nội dung tin nhắn không được để trống.';
     } else if (formData.message.trim().length < 10) {
       errs.message = 'Nội dung tối thiểu 10 ký tự để BookStore hiểu rõ vấn đề của bạn.';
+    } else if (formData.message.trim().length > 3000) {
+      errs.message = 'Nội dung tối đa 3000 ký tự.';
     }
 
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (isSubmitting || !validate()) return;
 
     setIsSubmitting(true);
-    setTimeout(() => {
-      setIsSubmitting(false);
-      setIsSent(true);
-      setFormData({
-        fullName: '',
-        email: '',
-        phone: '',
-        topic: 'tu-van-sach',
-        message: '',
+    setSubmitError('');
+    try {
+      await contactService.sendMessage({
+        fullName: formData.fullName.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
+        topic: formData.topic,
+        message: formData.message.trim(),
+        website: formData.website,
       });
-    }, 800);
+      setIsSent(true);
+      setFormData(prefilledForm());
+    } catch (err) {
+      setSubmitError(err?.message || 'Không gửi được tin nhắn. Vui lòng thử lại sau ít phút.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -164,7 +198,27 @@ export default function ContactPage() {
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+            <form onSubmit={handleSubmit} className="space-y-3.5 text-xs" noValidate>
+              {submitError && (
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                  <span>{submitError}</span>
+                </div>
+              )}
+
+              {/* Ô bẫy bot: ẩn với người dùng và trình đọc màn hình */}
+              <div className="hidden" aria-hidden="true">
+                <label>
+                  Website
+                  <input
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={formData.website}
+                    onChange={(e) => setFormData({ ...formData, website: e.target.value })}
+                  />
+                </label>
+              </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
                   Họ và tên của bạn *

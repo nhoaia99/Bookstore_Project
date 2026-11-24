@@ -1,4 +1,4 @@
-import { Bell, ShoppingBag, XCircle, Truck, CreditCard, AlertTriangle, Star } from 'lucide-react';
+import { Bell, ShoppingBag, XCircle, Truck, CreditCard, AlertTriangle, Star, Mail } from 'lucide-react';
 
 const ICONS = {
   order: { Icon: ShoppingBag, className: 'text-sky-600 bg-sky-50 border-sky-100' },
@@ -7,6 +7,7 @@ const ICONS = {
   payment: { Icon: CreditCard, className: 'text-emerald-600 bg-emerald-50 border-emerald-100' },
   inventory: { Icon: AlertTriangle, className: 'text-amber-600 bg-amber-50 border-amber-100' },
   review: { Icon: Star, className: 'text-orange-600 bg-orange-50 border-orange-100' },
+  contact: { Icon: Mail, className: 'text-violet-600 bg-violet-50 border-violet-100' },
 };
 
 export default function NotificationIcon({ type, size = 'sm' }) {

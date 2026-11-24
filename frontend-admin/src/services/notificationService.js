@@ -130,6 +130,7 @@ export const NOTIFICATION_TYPES = {
   payment: { label: 'Thanh toán' },
   inventory: { label: 'Tồn kho' },
   review: { label: 'Đánh giá thấp' },
+  contact: { label: 'Liên hệ' },
 };
 
 /** "Vừa xong", "5 phút trước", "3 giờ trước", "Hôm qua", "12/11/2026" */

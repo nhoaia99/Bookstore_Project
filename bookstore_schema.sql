@@ -605,6 +605,40 @@ CREATE TABLE IF NOT EXISTS admin_notifications (
     INDEX idx_admin_notifications_unread (is_read, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Tin nhắn từ trang "Liên hệ & Góp ý" của khách. status: new / processing / resolved.
+-- admin_note là ghi chú nội bộ (khách không thấy), kèm người ghi và thời điểm.
+CREATE TABLE IF NOT EXISTS contact_messages (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NULL,
+    full_name VARCHAR(100) NOT NULL,
+    email VARCHAR(150) NOT NULL,
+    phone VARCHAR(20) NOT NULL,
+    topic VARCHAR(50) NOT NULL,
+    message TEXT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'new',
+    admin_note TEXT NULL,
+    note_updated_by VARCHAR(100) NULL,
+    note_updated_at DATETIME NULL,
+    ip_address VARCHAR(45) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_contact_status_created (status, created_at),
+    INDEX idx_contact_ip_created (ip_address, created_at),
+    CONSTRAINT fk_contact_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Email admin đã gửi trả lời khách từ hệ thống (SMTP)
+CREATE TABLE IF NOT EXISTS contact_replies (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    message_id BIGINT UNSIGNED NOT NULL,
+    subject VARCHAR(255) NOT NULL,
+    body TEXT NOT NULL,
+    sent_by VARCHAR(100) NOT NULL,
+    sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_contact_replies_message (message_id),
+    CONSTRAINT fk_contact_reply_message FOREIGN KEY (message_id) REFERENCES contact_messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Dữ liệu mẫu kiểm thử hệ thống bảo mật & IP Blacklist
 INSERT INTO ip_blacklist (ip_address, violation_count_today, violation_days_count, ban_status, banned_until, reason, last_violation_at) VALUES
 ('192.168.1.150', 6, 1, 'temp_banned', DATE_ADD(NOW(), INTERVAL 1 DAY), 'Vượt quá 100 req/min quá 5 lần trong ngày', NOW()),

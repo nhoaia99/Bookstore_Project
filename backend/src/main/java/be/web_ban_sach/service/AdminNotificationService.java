@@ -50,9 +50,10 @@ public class AdminNotificationService {
     public static final String TYPE_PAYMENT = "payment";
     public static final String TYPE_INVENTORY = "inventory";
     public static final String TYPE_REVIEW = "review";
+    public static final String TYPE_CONTACT = "contact";
 
     private static final Set<String> TYPES = Set.of(TYPE_ORDER, TYPE_ORDER_CANCELLED, TYPE_DELIVERY_ISSUE,
-            TYPE_PAYMENT, TYPE_INVENTORY, TYPE_REVIEW);
+            TYPE_PAYMENT, TYPE_INVENTORY, TYPE_REVIEW, TYPE_CONTACT);
 
     /** Tồn kho từ mức này trở xuống thì báo "sắp hết hàng" */
     public static final int LOW_STOCK_THRESHOLD = 5;

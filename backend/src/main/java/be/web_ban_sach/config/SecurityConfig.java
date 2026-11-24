@@ -131,6 +131,9 @@ public class SecurityConfig {
                                 "/api/chat", "/api/chat/**", "/api/v1/chat", "/api/v1/chat/**"
                         ).permitAll()
 
+                        // Khách gửi form Liên hệ & Góp ý (không cần đăng nhập)
+                        .requestMatchers(HttpMethod.POST, "/api/contact", "/api/v1/contact").permitAll()
+
                         // Đọc thông tin sách, danh mục, tác giả, nhà xuất bản, đánh giá, mã khuyến mãi, tra cứu đơn (Chỉ GET)
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/books/**", "/api/books/**",
