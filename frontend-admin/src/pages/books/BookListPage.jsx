@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   Filter,
@@ -98,7 +99,15 @@ export default function BookListPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Bộ lọc
-  const [searchQuery, setSearchQuery] = useState('');
+  // ?search=... (vd. bấm từ thông báo "Sách sắp hết hàng") → lọc sẵn theo tên sách
+  const [searchParams] = useSearchParams();
+  const searchFromUrl = searchParams.get('search') || '';
+  const [searchQuery, setSearchQuery] = useState(searchFromUrl);
+  const [lastSearchFromUrl, setLastSearchFromUrl] = useState(searchFromUrl);
+  if (searchFromUrl !== lastSearchFromUrl) {
+    setLastSearchFromUrl(searchFromUrl);
+    setSearchQuery(searchFromUrl);
+  }
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
 

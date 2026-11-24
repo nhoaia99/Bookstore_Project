@@ -591,6 +591,20 @@ CREATE TABLE IF NOT EXISTS book_similarity (
     CONSTRAINT fk_similarity_similar FOREIGN KEY (similar_book_id) REFERENCES books(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Thông báo cho trang quản trị (chuông thông báo): đơn mới, khách hủy đơn, sự cố giao hàng,
+-- thanh toán VNPay, sách sắp hết / hết hàng, đánh giá thấp. Trạng thái đã đọc dùng chung cho cả đội.
+CREATE TABLE IF NOT EXISTS admin_notifications (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    type VARCHAR(30) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    message VARCHAR(500) NULL,
+    link VARCHAR(255) NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_admin_notifications_created (created_at),
+    INDEX idx_admin_notifications_unread (is_read, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Dữ liệu mẫu kiểm thử hệ thống bảo mật & IP Blacklist
 INSERT INTO ip_blacklist (ip_address, violation_count_today, violation_days_count, ban_status, banned_until, reason, last_violation_at) VALUES
 ('192.168.1.150', 6, 1, 'temp_banned', DATE_ADD(NOW(), INTERVAL 1 DAY), 'Vượt quá 100 req/min quá 5 lần trong ngày', NOW()),

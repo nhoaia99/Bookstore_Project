@@ -17,6 +17,7 @@ import be.web_ban_sach.exception.BadRequestException;
 import be.web_ban_sach.exception.ForbiddenException;
 import be.web_ban_sach.exception.ResourceNotFoundException;
 import be.web_ban_sach.repository.*;
+import be.web_ban_sach.service.AdminNotificationService;
 import be.web_ban_sach.service.OrderService;
 import be.web_ban_sach.service.PaymentService;
 import jakarta.persistence.criteria.Predicate;
@@ -55,6 +56,7 @@ public class OrderServiceImpl implements OrderService {
     private final CartRepository cartRepository;
     private final CouponRepository couponRepository;
     private final PaymentService paymentService;
+    private final AdminNotificationService adminNotificationService;
 
     @Override
     @Transactional
@@ -99,9 +101,11 @@ public class OrderServiceImpl implements OrderService {
             }
 
             // Trừ số lượng tồn kho và tăng số lượng bán
+            int stockBefore = book.getStockQuantity();
             book.setStockQuantity(book.getStockQuantity() - itemReq.getQuantity());
             book.setSoldCount(book.getSoldCount() + itemReq.getQuantity());
             bookRepository.save(book);
+            adminNotificationService.notifyStockDropped(book.getId(), book.getTitle(), stockBefore, book.getStockQuantity());
 
             BigDecimal lineTotal = book.getSalePrice().multiply(BigDecimal.valueOf(itemReq.getQuantity()));
             subtotal = subtotal.add(lineTotal);
@@ -203,6 +207,11 @@ public class OrderServiceImpl implements OrderService {
         }
 
         log.info("Đặt hàng thành công: Mã đơn [{}] - Tổng tiền: {} VNĐ", savedOrder.getOrderCode(), savedOrder.getTotalAmount());
+        adminNotificationService.notifyAfterCommit(AdminNotificationService.TYPE_ORDER,
+                "Đơn hàng mới " + savedOrder.getOrderCode(),
+                savedOrder.getRecipientName() + " vừa đặt " + orderItems.size() + " sản phẩm, tổng "
+                        + formatVnd(savedOrder.getTotalAmount()) + " (" + paymentLabel(savedOrder.getPaymentMethod()) + ").",
+                "/admin/orders/" + savedOrder.getOrderCode());
 
         OrderDetailResponse response = OrderDetailResponse.fromEntity(savedOrder);
 
@@ -341,6 +350,12 @@ public class OrderServiceImpl implements OrderService {
 
         Order updatedOrder = orderRepository.save(order);
         log.info("Hủy đơn hàng thành công: Mã đơn [{}], Lý do: [{}]", updatedOrder.getOrderCode(), reason);
+        if (!isAdminOrStaff) {
+            adminNotificationService.notifyAfterCommit(AdminNotificationService.TYPE_ORDER_CANCELLED,
+                    "Khách hủy đơn " + updatedOrder.getOrderCode(),
+                    updatedOrder.getRecipientName() + " đã hủy đơn. Lý do: " + reason + ".",
+                    "/admin/orders/" + updatedOrder.getOrderCode());
+        }
 
         return OrderDetailResponse.fromEntity(updatedOrder);
     }
@@ -489,6 +504,10 @@ public class OrderServiceImpl implements OrderService {
 
         Order updated = orderRepository.save(order);
         log.info("Khách hàng [{}] báo CHƯA NHẬN ĐƯỢC HÀNG cho đơn [{}], lý do: {}", userId, order.getOrderCode(), cleanReason);
+        adminNotificationService.notifyAfterCommit(AdminNotificationService.TYPE_DELIVERY_ISSUE,
+                "Sự cố giao hàng đơn " + updated.getOrderCode(),
+                updated.getRecipientName() + " báo chưa nhận được hàng: " + cleanReason + ".",
+                "/admin/orders/" + updated.getOrderCode());
         return OrderDetailResponse.fromEntity(updated);
     }
 
@@ -583,5 +602,20 @@ public class OrderServiceImpl implements OrderService {
             }
         }
         order.setCancelledReason(reason);
+    }
+
+    private static String formatVnd(BigDecimal amount) {
+        if (amount == null) return "0đ";
+        return String.format(java.util.Locale.US, "%,d", amount.longValue()).replace(',', '.') + "đ";
+    }
+
+    private static String paymentLabel(PaymentMethod method) {
+        if (method == null) return "chưa chọn thanh toán";
+        return switch (method) {
+            case cod -> "COD";
+            case vnpay -> "VNPay";
+            case manual_bank -> "chuyển khoản";
+            default -> method.name();
+        };
     }
 }
