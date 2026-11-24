@@ -1,18 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   MapPin,
   Plus,
   Edit2,
   Trash2,
-  CheckCircle2,
   Star,
   X,
-  Phone,
-  User,
-  Home,
   Loader2
 } from 'lucide-react';
 import userAddressService from '../../services/userAddressService';
+import VietnamAddressSelect from '../../components/common/VietnamAddressSelect';
+
+const PHONE_REGEX = /^(0|\+84)[0-9]{9}$/;
+
+/** Ghép địa chỉ, bỏ phần trống (địa chỉ theo địa giới mới không có Quận/Huyện) */
+const formatAddress = (addr) =>
+  [addr.streetAddress, addr.ward, addr.district, addr.province].filter((part) => part && part.trim()).join(', ');
 
 export default function AddressBookPage() {
   const [addresses, setAddresses] = useState([]);
@@ -33,6 +36,23 @@ export default function AddressBookPage() {
   });
 
   const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  /** Bỏ lỗi của các ô vừa được nhập / chọn lại */
+  const clearFieldErrors = (fields) => {
+    const names = fields.filter(Boolean);
+    if (!names.some((name) => fieldErrors[name])) return;
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      names.forEach((name) => delete next[name]);
+      return next;
+    });
+  };
+
+  const updateField = (field, value) => {
+    clearFieldErrors([field]);
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  };
 
   // Tải danh sách địa chỉ từ DB
   const loadAddresses = async () => {
@@ -57,13 +77,14 @@ export default function AddressBookPage() {
     setFormData({
       recipientName: '',
       recipientPhone: '',
-      province: 'TP. Hồ Chí Minh',
+      province: '',
       district: '',
       ward: '',
       streetAddress: '',
       isDefault: addresses.length === 0,
     });
     setFormError('');
+    setFieldErrors({});
     setIsModalOpen(true);
   };
 
@@ -80,6 +101,7 @@ export default function AddressBookPage() {
       isDefault: addr.isDefault || false,
     });
     setFormError('');
+    setFieldErrors({});
     setIsModalOpen(true);
   };
 
@@ -109,24 +131,32 @@ export default function AddressBookPage() {
   // Lưu địa chỉ (Thêm hoặc Sửa)
   const handleSaveAddress = async (e) => {
     e.preventDefault();
-    if (
-      !formData.recipientName.trim() ||
-      !formData.recipientPhone.trim() ||
-      !formData.province.trim() ||
-      !formData.district.trim() ||
-      !formData.ward.trim() ||
-      !formData.streetAddress.trim()
-    ) {
-      setFormError('Vui lòng điền đầy đủ tất cả các trường thông tin.');
+    const errors = {};
+    if (!formData.recipientName.trim()) errors.recipientName = 'Vui lòng nhập họ tên người nhận';
+    if (!formData.recipientPhone.trim()) errors.recipientPhone = 'Vui lòng nhập số điện thoại';
+    else if (!PHONE_REGEX.test(formData.recipientPhone.trim())) errors.recipientPhone = 'Số điện thoại không hợp lệ (10 số, bắt đầu bằng 0)';
+    if (!formData.province.trim()) errors.province = 'Vui lòng chọn tỉnh / thành phố';
+    if (!formData.ward.trim()) errors.ward = 'Vui lòng chọn phường / xã';
+    if (!formData.streetAddress.trim()) errors.streetAddress = 'Vui lòng nhập số nhà, tên đường';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setFormError('');
       return;
     }
+
+    const payload = {
+      ...formData,
+      recipientName: formData.recipientName.trim(),
+      recipientPhone: formData.recipientPhone.trim(),
+      streetAddress: formData.streetAddress.trim(),
+    };
 
     try {
       setSubmitting(true);
       if (editingAddress) {
-        await userAddressService.updateAddress(editingAddress.id, formData);
+        await userAddressService.updateAddress(editingAddress.id, payload);
       } else {
-        await userAddressService.addAddress(formData);
+        await userAddressService.addAddress(payload);
       }
       setIsModalOpen(false);
       await loadAddresses();
@@ -205,7 +235,7 @@ export default function AddressBookPage() {
                   </div>
 
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    <span className="text-slate-400">Địa chỉ:</span> {addr.streetAddress}, {addr.ward}, {addr.district}, {addr.province}
+                    <span className="text-slate-400">Địa chỉ:</span> {formatAddress(addr)}
                   </p>
                 </div>
 
@@ -274,73 +304,60 @@ export default function AddressBookPage() {
                   <label className="block font-bold text-slate-700 mb-1">Họ tên người nhận *</label>
                   <input
                     type="text"
-                    required
                     value={formData.recipientName}
-                    onChange={(e) => setFormData({ ...formData, recipientName: e.target.value })}
+                    onChange={(e) => updateField('recipientName', e.target.value)}
                     placeholder="Ví dụ: Nguyễn Văn A"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500 font-medium"
+                    className={`w-full px-3 py-2 border rounded-xl outline-none focus:border-sky-500 font-medium ${
+                      fieldErrors.recipientName ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
+                  {fieldErrors.recipientName && <p className="text-rose-600 text-[11px] mt-1">{fieldErrors.recipientName}</p>}
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Số điện thoại *</label>
                   <input
                     type="tel"
-                    required
                     value={formData.recipientPhone}
-                    onChange={(e) => setFormData({ ...formData, recipientPhone: e.target.value })}
+                    onChange={(e) => updateField('recipientPhone', e.target.value)}
                     placeholder="Ví dụ: 0901234567"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500 font-medium"
+                    className={`w-full px-3 py-2 border rounded-xl outline-none focus:border-sky-500 font-medium ${
+                      fieldErrors.recipientPhone ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
+                  {fieldErrors.recipientPhone && <p className="text-rose-600 text-[11px] mt-1">{fieldErrors.recipientPhone}</p>}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Tỉnh / Thành *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.province}
-                    onChange={(e) => setFormData({ ...formData, province: e.target.value })}
-                    placeholder="TP. Hồ Chí Minh"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500 font-medium"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Quận / Huyện *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.district}
-                    onChange={(e) => setFormData({ ...formData, district: e.target.value })}
-                    placeholder="Quận 1"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500 font-medium"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Phường / Xã *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.ward}
-                    onChange={(e) => setFormData({ ...formData, ward: e.target.value })}
-                    placeholder="Phường Bến Nghé"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500 font-medium"
-                  />
-                </div>
-              </div>
+              {/* Tỉnh/Thành → Phường/Xã theo địa giới mới (không còn cấp Quận/Huyện) */}
+              <VietnamAddressSelect
+                province={formData.province}
+                ward={formData.ward}
+                errors={{ province: fieldErrors.province, ward: fieldErrors.ward }}
+                onChange={({ province, ward }) => {
+                  clearFieldErrors([province && 'province', ward && 'ward']);
+                  setFormData((prev) => ({
+                    ...prev,
+                    province,
+                    ward,
+                    // đổi tỉnh/xã thì bỏ quận/huyện cũ (địa chỉ lưu theo kiểu 3 cấp trước đây)
+                    district: province === prev.province && ward === prev.ward ? prev.district : '',
+                  }));
+                }}
+              />
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Số nhà, tên đường cụ thể *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.streetAddress}
-                  onChange={(e) => setFormData({ ...formData, streetAddress: e.target.value })}
-                  placeholder="Ví dụ: 123 Đường Lê Lợi"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-sky-500 font-medium"
-                />
-              </div>
+                  <label className="block font-bold text-slate-700 mb-1">Số nhà, tên đường cụ thể *</label>
+                  <input
+                    type="text"
+                    value={formData.streetAddress}
+                    onChange={(e) => updateField('streetAddress', e.target.value)}
+                    placeholder="Ví dụ: 123 Đường Lê Lợi"
+                    className={`w-full px-3 py-2 border rounded-xl outline-none focus:border-sky-500 font-medium ${
+                      fieldErrors.streetAddress ? 'border-rose-500' : 'border-slate-200'
+                    }`}
+                  />
+                  {fieldErrors.streetAddress && <p className="text-rose-600 text-[11px] mt-1">{fieldErrors.streetAddress}</p>}
+                </div>
 
               <div className="pt-2">
                 <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-700">
@@ -364,9 +381,11 @@ export default function AddressBookPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold transition-all shadow-md shadow-sky-600/20 cursor-pointer"
+                  disabled={submitting}
+                  className="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-sky-400 disabled:cursor-wait text-white font-extrabold transition-all shadow-md shadow-sky-600/20 cursor-pointer flex items-center gap-1.5"
                 >
-                  Lưu địa chỉ
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{submitting ? 'Đang lưu...' : 'Lưu địa chỉ'}</span>
                 </button>
               </div>
             </form>

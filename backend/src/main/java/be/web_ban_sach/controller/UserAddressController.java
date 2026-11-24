@@ -74,7 +74,7 @@ public class UserAddressController {
                 .recipientName(request.getRecipientName())
                 .recipientPhone(request.getRecipientPhone())
                 .province(request.getProvince())
-                .district(request.getDistrict())
+                .district(districtOrEmpty(request))
                 .ward(request.getWard())
                 .streetAddress(request.getStreetAddress())
                 .isDefault(makeDefault)
@@ -114,7 +114,7 @@ public class UserAddressController {
         address.setRecipientName(request.getRecipientName());
         address.setRecipientPhone(request.getRecipientPhone());
         address.setProvince(request.getProvince());
-        address.setDistrict(request.getDistrict());
+        address.setDistrict(districtOrEmpty(request));
         address.setWard(request.getWard());
         address.setStreetAddress(request.getStreetAddress());
 
@@ -183,5 +183,10 @@ public class UserAddressController {
                 Map.of("addressId", id)
         );
         return ResponseEntity.ok(ApiResponse.success("Xóa địa chỉ giao hàng thành công!", null));
+    }
+
+    /** Cột district trong DB là NOT NULL nên lưu chuỗi rỗng khi địa chỉ theo địa giới mới không có Quận/Huyện */
+    private static String districtOrEmpty(UserAddressRequest request) {
+        return request.getDistrict() != null ? request.getDistrict().trim() : "";
     }
 }

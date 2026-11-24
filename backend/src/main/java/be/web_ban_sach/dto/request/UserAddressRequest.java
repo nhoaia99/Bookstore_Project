@@ -19,7 +19,7 @@ public class UserAddressRequest {
     @NotBlank(message = "Tỉnh/Thành phố không được để trống")
     private String province;
 
-    @NotBlank(message = "Quận/Huyện không được để trống")
+    /** Không bắt buộc: địa giới mới (từ 01/07/2025) bỏ cấp Quận/Huyện, chỉ còn Tỉnh → Phường/Xã */
     private String district;
 
     @NotBlank(message = "Phường/Xã không được để trống")

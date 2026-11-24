@@ -23,7 +23,10 @@ public class UserAddressResponse {
 
     public static UserAddressResponse fromEntity(UserAddress a) {
         if (a == null) return null;
-        String full = a.getStreetAddress() + ", " + a.getWard() + ", " + a.getDistrict() + ", " + a.getProvince();
+        // Bỏ qua phần trống (địa chỉ theo địa giới mới không có Quận/Huyện)
+        String full = java.util.stream.Stream.of(a.getStreetAddress(), a.getWard(), a.getDistrict(), a.getProvince())
+                .filter(part -> part != null && !part.isBlank())
+                .collect(java.util.stream.Collectors.joining(", "));
         return UserAddressResponse.builder()
                 .id(a.getId())
                 .userId(a.getUser() != null ? a.getUser().getId() : null)

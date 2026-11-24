@@ -409,7 +409,7 @@ export default function CheckoutPage() {
                         </div>
                         <p className="text-slate-500">{addr.recipientPhone}</p>
                         <p className="text-slate-600 leading-tight mt-1">
-                          {addr.streetAddress}, {addr.ward}, {addr.district}, {addr.province}
+                          {[addr.streetAddress, addr.ward, addr.district, addr.province].filter(Boolean).join(', ')}
                         </p>
                       </div>
                     ))
