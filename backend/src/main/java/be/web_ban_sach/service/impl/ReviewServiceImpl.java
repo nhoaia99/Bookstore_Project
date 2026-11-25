@@ -46,6 +46,7 @@ public class ReviewServiceImpl implements ReviewService {
     private final BookRepository bookRepository;
     private final UserRepository userRepository;
     private final OrderItemRepository orderItemRepository;
+    private final be.web_ban_sach.service.AdminNotificationService adminNotificationService;
 
     @Override
     @Transactional
@@ -88,6 +89,14 @@ public class ReviewServiceImpl implements ReviewService {
         Review savedReview = reviewRepository.save(review);
         log.info("Người dùng [{}] đã gửi đánh giá cho sách [{}]: {} sao (Verified: {})",
                 user.getEmail(), book.getTitle(), savedReview.getRating(), isVerifiedPurchase);
+        if (savedReview.getRating() != null && savedReview.getRating() <= 2) {
+            String comment = savedReview.getComment() != null ? savedReview.getComment() : "";
+            adminNotificationService.notifyAfterCommit(be.web_ban_sach.service.AdminNotificationService.TYPE_REVIEW,
+                    "Đánh giá " + savedReview.getRating() + " sao cho \"" + book.getTitle() + "\"",
+                    (user.getFullName() != null ? user.getFullName() : user.getEmail()) + ": "
+                            + (comment.length() > 120 ? comment.substring(0, 119) + "…" : comment),
+                    "/admin/reviews?rating=" + savedReview.getRating());
+        }
 
         return ReviewResponse.fromEntity(savedReview);
     }

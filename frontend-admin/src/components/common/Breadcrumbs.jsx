@@ -13,6 +13,8 @@ const PATH_NAME_MAP = {
   transactions: 'Giao Dịch Thanh Toán',
   coupons: 'Mã Giảm Giá (Coupons)',
   reviews: 'Đánh Giá & Phản Hồi',
+  notifications: 'Thông Báo',
+  contacts: 'Liên Hệ Khách Hàng',
   users: 'Người Dùng & Phân Quyền',
   reports: 'Báo Cáo Doanh Thu',
   settings: 'Cài Đặt Hệ Thống',

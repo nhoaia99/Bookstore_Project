@@ -27,6 +27,8 @@ import Error403AdminPage from '../pages/security/Error403AdminPage';
 import WarehouseManagePage from '../pages/inventory/WarehouseManagePage';
 import AdminLoginPage from '../pages/auth/AdminLoginPage';
 import NotFoundAdminPage from '../pages/NotFoundAdminPage';
+import NotificationListPage from '../pages/notifications/NotificationListPage';
+import ContactMessagesPage from '../pages/contacts/ContactMessagesPage';
 
 export default function AdminRoutes() {
   return (
@@ -68,6 +70,8 @@ export default function AdminRoutes() {
           {/* Kiểm duyệt đánh giá & Hỗ trợ trực tuyến (Staff & Admin) */}
           <Route path="reviews" element={<ReviewModerationPage />} />
           <Route path="support" element={<SupportChatPage />} />
+          <Route path="notifications" element={<NotificationListPage />} />
+          <Route path="contacts" element={<ContactMessagesPage />} />
 
           {/* Các phân hệ chỉ dành riêng cho Quản Trị Viên (Admin Only) */}
           <Route element={<ProtectedRoute allowedRoles={['admin']} />}>

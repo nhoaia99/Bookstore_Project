@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Star,
   CheckCircle2,
@@ -24,7 +25,16 @@ export default function ReviewModerationPage() {
   const [reviews, setReviews] = useState([]);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'pending' | 'approved' | 'rejected'
   const [search, setSearch] = useState('');
-  const [starFilter, setStarFilter] = useState('all'); // 'all' | '5' | '4' | '3' | '2' | '1'
+  // ?rating=1..5 (vd. bấm từ thông báo "Đánh giá thấp") → lọc sẵn theo số sao
+  const [searchParams] = useSearchParams();
+  const ratingParam = searchParams.get('rating');
+  const ratingFromUrl = ['1', '2', '3', '4', '5'].includes(ratingParam) ? ratingParam : 'all';
+  const [starFilter, setStarFilter] = useState(ratingFromUrl); // 'all' | '5' | '4' | '3' | '2' | '1'
+  const [lastRatingFromUrl, setLastRatingFromUrl] = useState(ratingFromUrl);
+  if (ratingFromUrl !== lastRatingFromUrl) {
+    setLastRatingFromUrl(ratingFromUrl);
+    setStarFilter(ratingFromUrl);
+  }
 
   const [toastMessage, setToastMessage] = useState(null);
   const showToast = (msg) => {

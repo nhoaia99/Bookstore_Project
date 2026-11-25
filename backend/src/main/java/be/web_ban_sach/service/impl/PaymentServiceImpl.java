@@ -44,6 +44,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final PaymentTransactionRepository paymentTransactionRepository;
     private final BookRepository bookRepository;
     private final CouponRepository couponRepository;
+    private final be.web_ban_sach.service.AdminNotificationService adminNotificationService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
@@ -206,6 +207,7 @@ public class PaymentServiceImpl implements PaymentService {
             }
             orderRepository.save(order);
             log.info("VNPay IPN: Thanh toán thành công cho đơn hàng [{}]", orderCode);
+            notifyVnPayPaid(order);
         } else {
             autoCancelFailedOrder(order, "Thanh toán không thành công qua cổng thanh toán (Mã lỗi: " + responseCode + ")");
             log.warn("VNPay IPN: Giao dịch thất bại với mã lỗi: [{}] - Đã tự động hủy đơn", responseCode);
@@ -242,6 +244,7 @@ public class PaymentServiceImpl implements PaymentService {
                     order.setOrderStatus(OrderStatus.confirmed);
                 }
                 order = orderRepository.save(order);
+                notifyVnPayPaid(order);
             }
         } else {
             autoCancelFailedOrder(order, "Tự động hủy do thanh toán không thành công (Mã lỗi: " + responseCode + ")");
@@ -294,5 +297,14 @@ public class PaymentServiceImpl implements PaymentService {
             ipAddress = ipAddress.split(",")[0].trim();
         }
         return ipAddress != null ? ipAddress : "127.0.0.1";
+    }
+
+    private void notifyVnPayPaid(Order order) {
+        adminNotificationService.notifyAfterCommit(be.web_ban_sach.service.AdminNotificationService.TYPE_PAYMENT,
+                "Đã nhận thanh toán VNPay " + order.getOrderCode(),
+                order.getRecipientName() + " đã thanh toán "
+                        + String.format(java.util.Locale.US, "%,d", order.getTotalAmount().longValue()).replace(',', '.')
+                        + "đ qua VNPay. Đơn đã chuyển sang Đã xác nhận.",
+                "/admin/orders/" + order.getOrderCode());
     }
 }

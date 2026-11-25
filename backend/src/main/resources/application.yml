@@ -53,6 +53,30 @@ spring:
       max-request-size: 30MB
       file-size-threshold: 2KB
 
+  # ====================================================================
+  # 3B. GỬI EMAIL (trả lời khách từ trang Liên hệ trong admin)
+  # Tài khoản + mật khẩu ứng dụng Gmail đặt trong backend/secrets.yml (đã .gitignore):
+  #   spring:
+  #     mail:
+  #       username: ten-ban@gmail.com
+  #       password: xxxx xxxx xxxx xxxx
+  # ====================================================================
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
+
 # ====================================================================
 # 4. CẤU HÌNH ỨNG DỤNG TÙY BIẾN (JWT, CORS, STORAGE)
 # ====================================================================

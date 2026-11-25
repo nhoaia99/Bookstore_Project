@@ -23,7 +23,8 @@ import {
   Layers,
   Boxes,
   Truck,
-  Headphones
+  Headphones,
+  Inbox
 } from 'lucide-react';
 import { useAdminAuth } from '../../context/AdminAuthContext';
 
@@ -117,6 +118,11 @@ export default function AdminSidebar({ isCollapsed, setIsCollapsed, isMobileOpen
           name: 'Hỗ Trợ Trực Tuyến',
           path: '/admin/support',
           icon: Headphones,
+        },
+        {
+          name: 'Liên Hệ Khách Hàng',
+          path: '/admin/contacts',
+          icon: Inbox,
         },
       ],
     },

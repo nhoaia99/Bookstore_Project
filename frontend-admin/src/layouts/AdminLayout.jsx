@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import AdminSidebar from '../components/common/AdminSidebar';
 import AdminTopbar from '../components/common/AdminTopbar';
 import AdminChatBot  from "../components/common/AdminChatBot";
+import { AdminNotificationProvider } from "../context/AdminNotificationContext";
 
 export default function AdminLayout() {
   // Trạng thái thu gọn sidebar (lưu trong localStorage)
@@ -17,6 +18,7 @@ export default function AdminLayout() {
   }, [isCollapsed]);
 
   return (
+    <AdminNotificationProvider>
       <div className="min-h-screen bg-slate-50 font-sans text-slate-900 flex">
         {/* 1. SIDEBAR ĐIỀU HƯỚNG ĐA CẤP */}
         <AdminSidebar
@@ -56,5 +58,6 @@ export default function AdminLayout() {
         {/* Trợ lý Thống kê & Quản trị AI hiển thị nổi ở góc màn hình */}
         <AdminChatBot />
       </div>
+    </AdminNotificationProvider>
   );
 }

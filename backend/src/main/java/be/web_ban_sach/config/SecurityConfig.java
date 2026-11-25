@@ -1,5 +1,6 @@
 package be.web_ban_sach.config;
 
+import jakarta.servlet.DispatcherType;
 import be.web_ban_sach.security.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -115,6 +116,10 @@ public class SecurityConfig {
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 // Quy tắc phân quyền truy cập (Authorization Rules)
                 .authorizeHttpRequests(auth -> auth
+                        // Luồng SSE (thông báo admin): request gốc đã được kiểm tra quyền,
+                        // lượt dispatch ASYNC khi gửi dữ liệu / đóng kết nối không cần kiểm tra lại
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
+
                         // -------------------------------------------------------------
                         // 1. PUBLIC ROUTES (Ai cũng có thể truy cập mà không cần Token)
                         // -------------------------------------------------------------
@@ -125,6 +130,9 @@ public class SecurityConfig {
                                 "/api/v1/tracking/**", "/api/tracking/**",
                                 "/api/chat", "/api/chat/**", "/api/v1/chat", "/api/v1/chat/**"
                         ).permitAll()
+
+                        // Khách gửi form Liên hệ & Góp ý (không cần đăng nhập)
+                        .requestMatchers(HttpMethod.POST, "/api/contact", "/api/v1/contact").permitAll()
 
                         // Đọc thông tin sách, danh mục, tác giả, nhà xuất bản, đánh giá, mã khuyến mãi, tra cứu đơn (Chỉ GET)
                         .requestMatchers(HttpMethod.GET,
